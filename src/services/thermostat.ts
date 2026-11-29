@@ -128,19 +128,18 @@ export class Thermostat {
     await this.relais.start()
     await this.weatherInfo.start()
 
-    const topics = resolveTemperatureTopics(this.instance)
-    const subscribeTopics = [...new Set([...topics, ...this.commandTopics])]
+    const topics = [...new Set([...resolveTemperatureTopics(this.instance), ...this.commandTopics])]
     const sensorClient = connect('mqtt://localhost:1883')
     this.sensorClient = sensorClient
     sensorClient.on('connect', () => {
       this.platform.logger.info('Connected to MQTT server')
-      sensorClient.subscribe(subscribeTopics, err => {
+      sensorClient.subscribe(topics, err => {
         if (err) {
-          this.platform.logger.error('Could not subscribe to thermostat sensor topics', subscribeTopics, err)
+          this.platform.logger.error('Could not subscribe to thermostat sensor topics', topics, err)
           void this.enterSensorFault('SENSOR_MQTT_ERROR', `Could not subscribe to sensor topics: ${err.message}`)
           return
         }
-        this.platform.logger.debug(`Subscribed to thermostat topics: ${subscribeTopics.join(', ')}`)
+        this.platform.logger.debug(`Subscribed to thermostat topics: ${topics.join(', ')}`)
       })
     })
     sensorClient.on('error', err => {
