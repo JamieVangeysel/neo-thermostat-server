@@ -1,22 +1,13 @@
-const fs = require('fs')
-const Logger = require('./logging/logger').default
-const logger = new Logger()
+import * as fs from 'node:fs'
+import { Logger } from './logging/logger'
+import { IConfig, IConfigV3 } from './config'
 
-class FileSystem {
-  /**
-   * Creates an instance of FileSystem.
-   * @memberof FileSystem
-   */
-  constructor() {}
+const logger: Logger = new Logger()
 
-  /**
-   * Check if path exists and is accessible, promise will be rejected on error.
-   * @param {string} path The path to verify.
-   * @returns {Promise<boolean>}
-   */
-  exists(path) {
+export class FileSystem {
+  exists(path: string): Promise<boolean> {
     logger.debug(`FileSystem.exists() -- start`)
-    return new Promise((resolve, reject) => {
+    return new Promise<boolean>((resolve, reject) => {
       try {
         fs.access(path, (err) => {
           if (!err) {
@@ -35,12 +26,10 @@ class FileSystem {
 
   /**
    * Read file contents and returns Buffer
-   * @param {string} path The path to the file.
-   * @returns {Promise<Buffer>}
    */
-  readFile(path) {
+  readFile(path: string): Promise<Buffer> {
     logger.debug(`FileSystem.readFile() -- start`)
-    return new Promise((resolve, reject) => {
+    return new Promise<Buffer>((resolve, reject) => {
       try {
         fs.readFile(path, (err, data) => {
           if (err) {
@@ -58,13 +47,10 @@ class FileSystem {
 
   /**
    * Writes text to a file and returns true if the operation is completed.
-   * @param {string} path The path to the file.
-   * @param {Buffer} text The text to write to file
-   * @returns {Promise<boolean>}
    */
-  writeFile(path, bytes) {
+  writeFile(path: string, bytes: Buffer): Promise<boolean> {
     logger.debug(`FileSystem.writeFile() -- start`)
-    return new Promise((resolve, reject) => {
+    return new Promise<boolean>((resolve, reject) => {
       try {
         fs.writeFile(path, bytes, (err) => {
           if (err) {
@@ -82,13 +68,10 @@ class FileSystem {
 
   /**
    * Appends text to a file and returns true if the operation is completed.
-   * @param {string} path The path to the file.
-   * @param {Buffer} text The text to append to file
-   * @returns {Promise<boolean>}
    */
-  writeAppendFile(path, bytes) {
+  writeAppendFile(path: string, bytes: Buffer): Promise<boolean> {
     logger.debug(`FileSystem.writeAppendFile() -- start`)
-    return new Promise((resolve, reject) => {
+    return new Promise<boolean>((resolve, reject) => {
       try {
         fs.appendFile(path, bytes, (err) => {
           if (err) {
@@ -106,10 +89,8 @@ class FileSystem {
 
   /**
    * Deletes the file or folder at a given path
-   * @param {string} path The path to the file or folder.
-   * @returns {Promise<boolean>}
    */
-  delete(path) {
+  delete(path: string): Promise<boolean> {
     logger.debug(`FileSystem.delete() -- start`)
     return new Promise((resolve, reject) => {
       try {
@@ -127,25 +108,12 @@ class FileSystem {
     })
   }
 
-  /**
-   * @description
-   * @param {string} text
-   * @return {Buffer}
-   * @memberof FileSystem
-   */
-  toBuffer(text) {
+  toBuffer(text: string): Buffer {
     return Buffer.from(text)
   }
 
-  /**
-   * @description
-   * @param {any} object
-   * @return {string}
-   * @memberof FileSystem
-   */
-  toJson(object) {
-    const obj = JSON.stringify(object)
-    return obj
+  toJson(object: any): string {
+    return JSON.stringify(object)
   }
 
   /**
@@ -154,24 +122,16 @@ class FileSystem {
    * @return {any}
    * @memberof FileSystem
    */
-  fromJson(text) {
-    const obj = JSON.parse(text)
-    return obj
+  fromJson<T>(text: string): T {
+    return JSON.parse(text) as T
   }
 
-  /**
-   * @description
-   * @param {Buffer} buffer
-   * @return {IConfig}
-   * @memberof FileSystem
-   */
-  checkBuffer(buffer) {
+  checkBuffer(buffer: Buffer): IConfig | IConfigV3 {
     if (buffer) {
       logger.debug(`checkBuffer() -- buffer is not null.`)
       /** @type {string} */
-      const configText = buffer.toString()
+      const configText: string = buffer.toString()
       try {
-        /** @type {IConfig} */
         const configObj = JSON.parse(configText)
         logger.debug(`checkBuffer() -- buffer is JSON.`)
         if (configObj && configObj.version >= 2) {
@@ -186,8 +146,4 @@ class FileSystem {
 
     return null
   }
-}
-
-module.exports = {
-  default: FileSystem
 }
