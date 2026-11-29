@@ -46,7 +46,7 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
     }
     if (instance.mqttTopics !== undefined) {
       if (!isRecord(instance.mqttTopics)) throw new Error(`Invalid config: '${prefix}.mqttTopics' must be an object`)
-      for (const topicGroup of ['temperature', 'thermostatStatus']) {
+      for (const topicGroup of ['temperature', 'thermostatStatus', 'thermostatCommand']) {
         const topics = instance.mqttTopics[topicGroup]
         if (topics === undefined) continue
         if (!Array.isArray(topics)) throw new Error(`Invalid config: '${prefix}.mqttTopics.${topicGroup}' must be an array`)

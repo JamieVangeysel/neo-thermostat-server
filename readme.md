@@ -57,8 +57,20 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 - `version`, `hostname`, and `port`
 - `weatherMapApiKey`
 - `relais.hostname` (legacy relay command/status topic prefix) and `relais.secure`
-- `instances[]`: optional `name`, `temperatureSensor`, `mqttTopics.temperature[]` (additional exact sensor topics; legacy sensor topic remains subscribed), `mqttTopics.thermostatStatus[]` (exact retained status destinations), `switches[]`, and `thermostatState`
+- `instances[]`: optional `name`, `temperatureSensor`, `mqttTopics.temperature[]` (additional exact sensor topics; legacy sensor topic remains subscribed), `mqttTopics.thermostatStatus[]` (exact retained status destinations), `mqttTopics.thermostatCommand[]` (exact inbound command topics; see below), `switches[]`, and `thermostatState`
 - `thermostatState`: current/target temperature, current/target mode, humidity, and display units
+- `mqttTopics.thermostatCommand[]`: exact inbound MQTT topics the thermostat subscribes to for setpoint/mode control. Commands follow this payload contract:
+
+  ```json
+  // Set target temperature (°C, range 5–21)
+  { "targetTemperature": 19.5 }
+  // Set operating mode: OFF | HEAT | COOL | AUTO (string) or 0–3 (number)
+  { "targetHeatingCoolingState": "HEAT" }
+  // Both at once
+  { "targetTemperature": 19.5, "targetHeatingCoolingState": "HEAT" }
+  ```
+
+  A bare payload is also accepted for convenience: `"19.5"` sets the target temperature, and `"HEAT"`/`"OFF"`/`"COOL"`/`"AUTO"` set the mode. Unknown fields, invalid JSON, out-of-range setpoints, and unrecognised modes are rejected and logged rather than applied. Commands are applied through the same setter path as the REST API, so the config is persisted, the relay state is re-evaluated, and a fresh shadow status is published afterwards. Command topics are an actuation surface: do not expose the MQTT broker to untrusted clients, and prefer a broker ACL that restricts write access to command topics.
 - `mongoDB` is optional. If omitted, Mongo persistence stays disabled and startup continues; configured Mongo connection failures are logged and treated as optional persistence failure.
 
 Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. `WATER_VALVE` is deprecated and not controlled or listed by the thermostat. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.

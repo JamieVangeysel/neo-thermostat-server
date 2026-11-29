@@ -3,6 +3,8 @@ export interface IThermostatMqttTopics {
   temperature?: string[]
   /** Exact retained status topics to publish to; may include multiple compatible layouts. */
   thermostatStatus?: string[]
+  /** Exact command topics to subscribe to for inbound setpoint/mode control. */
+  thermostatCommand?: string[]
 }
 
 export interface InstanceMqttTopicConfig {
@@ -23,6 +25,11 @@ export function resolveTemperatureTopics(instance: InstanceMqttTopicConfig): str
 /** Status topics are never guessed; publish exactly the paths configured per instance. */
 export function resolveThermostatStatusTopics(instance: InstanceMqttTopicConfig): string[] {
   return uniqueTopics(instance.mqttTopics?.thermostatStatus ?? [])
+}
+
+/** Command topics are never guessed; subscribe exactly to the paths configured per instance. */
+export function resolveThermostatCommandTopics(instance: InstanceMqttTopicConfig): string[] {
+  return uniqueTopics(instance.mqttTopics?.thermostatCommand ?? [])
 }
 
 function uniqueTopics(topics: string[]): string[] {

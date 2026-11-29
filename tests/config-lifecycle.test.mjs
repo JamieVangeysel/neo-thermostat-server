@@ -96,6 +96,12 @@ test('validates optional legacy and site MQTT topic arrays per thermostat instan
   assert.throws(() => configModule.validateConfig(v3Config({
     instances: [{ ...instance, mqttTopics: { temperature: ['site/home/+/climate/temperature'] } }]
   })), /wildcard|exact topic/i)
+  assert.doesNotThrow(() => configModule.validateConfig(v3Config({
+    instances: [{ ...instance, mqttTopics: { ...instance.mqttTopics, thermostatCommand: ['site/home/living-space/climate/thermostat/set'] } }]
+  })))
+  assert.throws(() => configModule.validateConfig(v3Config({
+    instances: [{ ...instance, mqttTopics: { ...instance.mqttTopics, thermostatCommand: ['bad/#/wildcard'] } }]
+  })), /wildcard|exact topic/i)
 })
 
 test('invalid ports and malformed thermostat records are rejected', () => {
