@@ -9,7 +9,8 @@ import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponse
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
 import type { TemperatureHistorySample } from './temperature-history'
 import { buildShadowTranscript } from './thermal-shadow'
-import { resolveTemperatureTopics, resolveThermostatStatusTopics } from './mqtt-topic-compat'
+import { resolveTemperatureTopics, resolveThermostatCommandTopics, resolveThermostatStatusTopics } from './mqtt-topic-compat'
+import { parseMqttCommand } from './mqtt-command'
 import {
   DEFAULT_SENSOR_STALE_AFTER_MS,
   hasFreshSensorSample,
@@ -61,10 +62,12 @@ export class Thermostat {
   private lastFaultShutdownFailures: { pinIndex: number; message: string }[] = []
 
   private readonly instance_name: string
+  private readonly commandTopics: string[]
 
   constructor(platform: Platform, instance_name: string = 'default') {
     this.platform = platform
     this.instance_name = instance_name
+    this.commandTopics = resolveThermostatCommandTopics(platform.config.instances.find((config) => (config.name ?? 'default') === instance_name) ?? {})
 
     this.platform.logger.debug(`Thermostat.constructor() -- Constructed new instance of Thermostat()`)
 
@@ -125,7 +128,7 @@ export class Thermostat {
     await this.relais.start()
     await this.weatherInfo.start()
 
-    const topics = resolveTemperatureTopics(this.instance)
+    const topics = [...new Set([...resolveTemperatureTopics(this.instance), ...this.commandTopics])]
     const sensorClient = connect('mqtt://localhost:1883')
     this.sensorClient = sensorClient
     sensorClient.on('connect', () => {
@@ -136,15 +139,21 @@ export class Thermostat {
           void this.enterSensorFault('SENSOR_MQTT_ERROR', `Could not subscribe to sensor topics: ${err.message}`)
           return
         }
-        this.platform.logger.debug(`Subscribed to thermostat sensor topics: ${topics.join(', ')}`)
+        this.platform.logger.debug(`Subscribed to thermostat topics: ${topics.join(', ')}`)
       })
     })
     sensorClient.on('error', err => {
       this.platform.logger.error('Thermostat sensor MQTT client error', err)
       void this.enterSensorFault('SENSOR_MQTT_ERROR', `Sensor MQTT error: ${err.message}`)
     })
-    sensorClient.on('message', (_topic, payload, packet) => {
-      this.platform.logger.debug('Received Message:', _topic, payload.toString())
+    sensorClient.on('message', (topic, payload, packet) => {
+      this.platform.logger.debug('Received Message:', topic, payload.toString())
+      if (this.commandTopics.includes(topic)) {
+        void this.handleMqttCommand(payload, Boolean(packet?.retain)).catch(err => {
+          this.platform.logger.error('Failed to process thermostat command message', err)
+        })
+        return
+      }
       void this.handleSensorMessage(payload, Boolean(packet?.retain)).catch(err => {
         this.platform.logger.error('Failed to process thermostat sensor message', err)
         void this.enterSensorFault('SENSOR_INVALID', 'Sensor message processing failed')
@@ -333,6 +342,33 @@ export class Thermostat {
       case HeatingCoolingStateEnum.COOL: return 'COOL'
       case HeatingCoolingStateEnum.AUTO: return 'AUTO'
       default: return 'UNKNOWN'
+    }
+  }
+
+  private async handleMqttCommand(payload: Buffer, retained: boolean): Promise<void> {
+    const parsed = parseMqttCommand(payload)
+    if (!parsed.ok) {
+      this.platform.logger.warn('Thermostat MQTT command rejected', { instance: this.instance_name, reason: parsed.reason })
+      return
+    }
+    if (retained) {
+      // A retained command would be re-applied on every reconnect; treat it as an
+      // intent declaration rather than a fire-and-forget actuation, and log it.
+      this.platform.logger.info('Thermostat MQTT command received as a retained message; applying as a one-time setpoint/mode change', {
+        instance: this.instance_name,
+        actions: parsed.actions
+      })
+    }
+    this.platform.logger.info('Thermostat MQTT command applied', {
+      instance: this.instance_name,
+      actions: parsed.actions
+    })
+    const { targetTemperature, targetHeatingCoolingState } = parsed.actions
+    if (typeof targetHeatingCoolingState === 'number') {
+      this.TargetHeatingCoolingState = targetHeatingCoolingState
+    }
+    if (typeof targetTemperature === 'number') {
+      this.TargetTemperature = targetTemperature
     }
   }
 

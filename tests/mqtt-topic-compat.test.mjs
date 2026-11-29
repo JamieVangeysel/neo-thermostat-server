@@ -35,3 +35,19 @@ test('deduplicates configured legacy/site sensor paths', () => {
     mqttTopics: { temperature: ['03D3CE/sensor', 'site/apt/living-room/climate/temperature'] }
   }), ['03D3CE/sensor', 'site/apt/living-room/climate/temperature'])
 })
+
+test('resolves exactly the configured command topics and never guesses them', () => {
+  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
+  assert.deepEqual(topicsModule.resolveThermostatCommandTopics({
+    name: 'default',
+    mqttTopics: { thermostatCommand: ['site/home/living-space/climate/thermostat/set'] }
+  }), ['site/home/living-space/climate/thermostat/set'])
+  assert.deepEqual(topicsModule.resolveThermostatCommandTopics({ name: 'apt' }), [])
+})
+
+test('deduplicates configured command topics', () => {
+  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
+  assert.deepEqual(topicsModule.resolveThermostatCommandTopics({
+    mqttTopics: { thermostatCommand: ['site/home/living-space/climate/set', 'site/home/living-space/climate/set'] }
+  }), ['site/home/living-space/climate/set'])
+})
