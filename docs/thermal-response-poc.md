@@ -1,5 +1,9 @@
 # Thermal phase-response POC
 
+## Status: stable and here to stay
+
+The shadow temperature construction described in this document — the deterministic, read-only phase-response analysis and its retained transcript of baseline and shadow thresholds, phase drift, and comparison/reason with `actuation: none` — is confirmed working in the running thermostat and is a permanent part of the system. It is not a throwaway prototype scheduled for removal. It remains strictly read-only and advisory: it does not alter `Thermostat.evaluateChanges()` or issue relay commands, and it is intended to stay that way. The "POC" naming in this file is historical; the shadow transcript is a stable, long-term component.
+
 This deterministic, read-only analysis is also integrated into the running thermostat in shadow mode. It does not alter `Thermostat.evaluateChanges()` or relay commands. Sensor subscriptions retain the legacy topic selected from `temperatureSensor` and add every exact topic in the instance's optional `mqttTopics.temperature` array. The shadow transcript is published retained at QoS 1 only to the exact topics in `mqttTopics.thermostatStatus`; no topic is synthesized from the broker hostname or instance name. Existing relay command/status topics are unchanged.
 
 Add these fields to the relevant existing `instances[]` record (other required instance properties are omitted):

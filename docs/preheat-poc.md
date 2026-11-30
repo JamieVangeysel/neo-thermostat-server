@@ -1,5 +1,9 @@
 # Predictive preheat POC
 
+## Status: stable and here to stay
+
+The predictive-preheat temperature construction is confirmed working and is a permanent part of the system's read-only advisory tooling. It remains an offline, read-only baseline trigger calculator: it never calls `Thermostat.evaluateChanges()`, changes runtime thresholds, or issues relay commands, and it is intended to stay that way. For the phase-by-phase analysis that runs in the live thermostat, see [`thermal-response-poc.md`](thermal-response-poc.md).
+
 This is an offline, read-only proof of concept. It estimates when a room will cross the existing low heating threshold and moves the suggested trigger earlier by the estimated heat-system response time. It does not call `Thermostat.evaluateChanges()`, change runtime thresholds, or issue relay commands. For the preferred phase-by-phase January/February analysis of post-switch extrema, use [`thermal-response-poc.md`](thermal-response-poc.md); this threshold calculator is only a simple baseline.
 
 Run the synthetic example:
