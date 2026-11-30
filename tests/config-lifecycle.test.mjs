@@ -111,6 +111,35 @@ test('validates the consolidated single-string mqtt.topics block per instance', 
   })), /wildcard|exact topic/i)
 })
 
+test('validates the global MQTT broker block and per-instance overrides', () => {
+  assert.ok(configModule, 'config module should be independently importable')
+  const instance = {
+    name: 'default',
+    thermostatState: topicState(),
+    switches: [],
+    mqtt: { topics: { sensor: 'site/home/living/climate/temperature' } }
+  }
+  // Global broker block with valid URL + credentials passes.
+  assert.doesNotThrow(() => configModule.validateConfig(v3Config({
+    ...v3Config(), mqtt: { url: 'mqtt://192.168.1.50:1883', username: 'neo', password: 'secret' }, instances: [instance]
+  })))
+  // Per-instance broker overrides pass.
+  assert.doesNotThrow(() => configModule.validateConfig(v3Config({
+    instances: [{ ...instance, mqtt: { url: 'mqtts://local:8883', username: 'local', topics: instance.mqtt.topics } }]
+  })))
+  // Invalid global URL and invalid per-instance URL are rejected.
+  assert.throws(() => configModule.validateConfig(v3Config({
+    mqtt: { url: 'http://not-mqtt:1883' }, instances: [instance]
+  })), /mqtt.*url/i)
+  assert.throws(() => configModule.validateConfig(v3Config({
+    instances: [{ ...instance, mqtt: { url: 'not-a-url', topics: instance.mqtt.topics } }]
+  })), /mqtt.*url|url.*mqtt/i)
+  // Non-string credentials are rejected.
+  assert.throws(() => configModule.validateConfig(v3Config({
+    mqtt: { url: 'mqtt://x:1883', password: 42 }, instances: [instance]
+  })), /password.*string/i)
+})
+
 test('invalid ports and malformed thermostat records are rejected', () => {
   assert.ok(configModule, 'config module should be independently importable')
   assert.throws(() => configModule.validateConfig(v3Config({ port: 65535 })), /port/i)

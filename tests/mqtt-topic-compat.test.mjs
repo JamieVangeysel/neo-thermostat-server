@@ -38,3 +38,28 @@ test('returns empty strings for optional publish topics that are not configured'
   assert.equal(topicsModule.resolveTemperaturePublishTopic(instance), '')
   assert.equal(topicsModule.resolveHumidityPublishTopic(instance), '')
 })
+
+test('resolves the global broker default when no instance override is set', () => {
+  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
+  const broker = topicsModule.resolveMqttBrokerConfig(
+    { mqtt: { url: 'mqtt://192.168.1.50:1883', username: 'global-user', password: 'global-pass' } },
+    { mqtt: { topics: { sensor: 'x' } } }
+  )
+  assert.deepEqual(broker, { url: 'mqtt://192.168.1.50:1883', username: 'global-user', password: 'global-pass' })
+})
+
+test('instance broker fields override the global defaults', () => {
+  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
+  const broker = topicsModule.resolveMqttBrokerConfig(
+    { mqtt: { url: 'mqtt://global:1883', username: 'global-user', password: 'global-pass' } },
+    { mqtt: { url: 'mqtts://local:8883', username: 'local-user' } }
+  )
+  assert.deepEqual(broker, { url: 'mqtts://local:8883', username: 'local-user', password: 'global-pass' })
+})
+
+test('falls back to the default broker URL when neither global nor instance is set', () => {
+  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
+  const broker = topicsModule.resolveMqttBrokerConfig(undefined, { mqtt: { topics: { sensor: 'x' } } })
+  assert.equal(broker.url, topicsModule.DEFAULT_BROKER_URL)
+  assert.equal(broker.username, undefined)
+})

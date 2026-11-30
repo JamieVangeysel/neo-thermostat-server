@@ -22,7 +22,17 @@ export interface IConfigV3 {
   weatherMapApiKey: string
   mongoDB?: IMongoDBConfig
   relais: IRelaisV2
+  /** Global MQTT broker default (url + credentials) for every instance. */
+  mqtt?: IMqttBrokerConfig
   instances: IThermostatInstanceConfig[]
+}
+
+/** MQTT broker connection settings (address and optional credentials). */
+export interface IMqttBrokerConfig {
+  /** Broker URL, e.g. `mqtt://192.168.1.50:1883`, `mqtts://...`, `ws://...`. */
+  url: string
+  username?: string
+  password?: string
 }
 
 export interface ISensorConfig {
@@ -38,6 +48,10 @@ export interface ISensorConfig {
  * string (see `mqtt-topic-compat.ts` for each role).
  */
 export interface IThermostatMqtt {
+  /** Optional per-instance broker override (falls back to the global `mqtt` block). */
+  url?: string
+  username?: string
+  password?: string
   topics: {
     /** SUBSCRIBE — read-only reading from the room probe. Required. */
     sensor: string

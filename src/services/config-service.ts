@@ -33,6 +33,16 @@ function isValidTimeZone (timeZone: string | undefined): boolean {
   }
 }
 
+function isValidUrl (value: unknown): value is string {
+  if (typeof value !== 'string' || value.trim() === '') return false
+  try {
+    const u = new URL(value)
+    return ['mqtt:', 'mqtts:', 'ws:', 'wss:', 'tcp:', 'tls:'].includes(u.protocol)
+  } catch {
+    return false
+  }
+}
+
 function isValidTopic (topic: unknown): topic is string {
   return typeof topic === 'string' && topic.length > 0 && topic.trim() === topic &&
     !/[\u0000\r\n]/.test(topic) && !EXACT_TOPIC_HINT.test(topic)
@@ -55,6 +65,18 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
   if (typeof value.weatherMapApiKey !== 'string') throw new Error("Invalid config: 'weatherMapApiKey' must be a string")
   if (!isRecord(value.relais) || typeof value.relais.hostname !== 'string' || value.relais.hostname.trim() === '' || typeof value.relais.secure !== 'boolean') {
     throw new Error("Invalid config: 'relais' must contain hostname and secure fields")
+  }
+  if (value.mqtt !== undefined) {
+    const globalPrefix = 'mqtt'
+    if (!isRecord(value.mqtt)) throw new Error(`Invalid config: '${globalPrefix}' must be an object`)
+    if (!isValidUrl(value.mqtt.url)) {
+      throw new Error(`Invalid config: '${globalPrefix}.url' must be a valid mqtt/mqtts/ws/wss/tcp/tls URL`)
+    }
+    for (const field of ['username', 'password']) {
+      if (value.mqtt[field] !== undefined && typeof value.mqtt[field] !== 'string') {
+        throw new Error(`Invalid config: '${globalPrefix}.${field}' must be a string`)
+      }
+    }
   }
   if (!Array.isArray(value.instances)) throw new Error("Invalid config: 'instances' must be an array")
 
@@ -133,6 +155,14 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
     if (instance.mqtt !== undefined) {
       const mqttPrefix = `${prefix}.mqtt`
       if (!isRecord(instance.mqtt)) throw new Error(`Invalid config: '${mqttPrefix}' must be an object`)
+      if (instance.mqtt.url !== undefined && !isValidUrl(instance.mqtt.url)) {
+        throw new Error(`Invalid config: '${mqttPrefix}.url' must be a valid mqtt/mqtts/ws/wss/tcp/tls URL`)
+      }
+      for (const field of ['username', 'password']) {
+        if (instance.mqtt[field] !== undefined && typeof instance.mqtt[field] !== 'string') {
+          throw new Error(`Invalid config: '${mqttPrefix}.${field}' must be a string`)
+        }
+      }
       if (!isRecord(instance.mqtt.topics)) throw new Error(`Invalid config: '${mqttPrefix}.topics' must be an object`)
       const topicKeys = ['sensor', 'thermostatCmd', 'thermostat', 'temperature', 'humidity']
       for (const key of topicKeys) {

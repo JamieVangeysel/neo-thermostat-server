@@ -9,7 +9,7 @@ import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponse
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
 import type { TemperatureHistorySample } from './temperature-history'
 import { buildShadowTranscript } from './thermal-shadow'
-import { resolveHumidityPublishTopic, resolveSensorTopic, resolveTemperaturePublishTopic, resolveThermostatCommandTopic, resolveThermostatStatusTopic } from './mqtt-topic-compat'
+import { resolveHumidityPublishTopic, resolveMqttBrokerConfig, resolveSensorTopic, resolveTemperaturePublishTopic, resolveThermostatCommandTopic, resolveThermostatStatusTopic } from './mqtt-topic-compat'
 import { parseMqttCommand } from './mqtt-command'
 import {
   DEFAULT_SENSOR_STALE_AFTER_MS,
@@ -71,7 +71,7 @@ export class Thermostat {
 
     this.platform.logger.debug(`Thermostat.constructor() -- Constructed new instance of Thermostat()`)
 
-    this.relais = new Relais(this.platform, this.instance.switches)
+    this.relais = new Relais(this.platform, this.instance.switches, this.instance.mqtt)
 
     this.relais.on('update', (switches) => {
       this.instance.switches = switches
@@ -130,9 +130,10 @@ export class Thermostat {
 
     const sensorTopic = resolveSensorTopic(this.instance)
     const subscribeTopics = [sensorTopic, this.commandTopic].filter(topic => typeof topic === 'string' && topic.length > 0)
-    const sensorClient = connect('mqtt://localhost:1883', {
-      username: 'neo',
-      password: 'password'
+    const broker = resolveMqttBrokerConfig({ mqtt: this.platform.config.mqtt }, this.instance)
+    const sensorClient = connect(broker.url, {
+      ...(broker.username !== undefined ? { username: broker.username } : {}),
+      ...(broker.password !== undefined ? { password: broker.password } : {})
     })
     this.sensorClient = sensorClient
     sensorClient.on('connect', () => {

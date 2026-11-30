@@ -26,7 +26,7 @@ The original design notes described a shared heat element and hot-water relay. T
 6. `WeatherInfoService` optionally polls OpenWeatherMap every five minutes. The coordinates are currently hard-coded in `src/services/weather-info.ts`.
 7. The plain Node HTTP listener binds to the configured host/port. A separate Fastify server binds to `0.0.0.0` on `port + 1`.
 
-The thermostat MQTT connection currently targets `mqtt://localhost:1883` with an in-source credential; the relay MQTT client targets the same localhost broker with a separate in-source credential. Broker address and credentials are not yet configurable (tracked separately). `relais.hostname` is used as a relay topic prefix, not as the broker hostname. The `secure` relay option is not used by the active MQTT code.
+The MQTT broker address and credentials are configured via the top-level `mqtt` block (global default) with per-instance overrides in each instance's `mqtt` block; if unset, both MQTT clients default to `mqtt://localhost:1883` without credentials. `relais.hostname` is used as a relay topic prefix, not as the broker hostname. The `secure` relay option is not used by the active MQTT code.
 
 ## Requirements and local commands
 
@@ -58,7 +58,9 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 - `weatherMapApiKey`
 - `relais.hostname` (legacy relay command/status topic prefix) and `relais.secure`
 - `instances[]`: optional `name`, optional `sensor` (calibration/max-age), optional `comfort`, a `mqtt` block per instance, `switches[]` (kept at instance level, sibling of `mqtt`), and `thermostatState`
-- `mqtt.topics` — a single consolidated per-instance MQTT block. Every entry is one exact topic string (never an array); `sensor` is required, the rest optional. Roles:
+- `mqtt` (top-level, optional): global MQTT broker default — `url`, `username`, `password`. Applies to every instance's MQTT clients unless overridden. `url` must be an `mqtt://`, `mqtts://`, `ws://`, `wss://`, `tcp://` or `tls://` URL.
+- Per-instance `mqtt` block: broker `url`/`username`/`password` override the global default when set; `topics` are the subscription/publish wiring.
+- `mqtt.topics` — the single consolidated per-instance MQTT block. Every entry is one exact topic string (never an array); `sensor` is required, the rest optional. Roles:
   - `sensor` (SUBSCRIBE): read-only reading from the room probe
   - `thermostatCmd` (SUBSCRIBE): inbound setpoint/mode commands (see below)
   - `temperature` (PUBLISH): current heat-index temperature for the client display

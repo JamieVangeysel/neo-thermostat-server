@@ -4,32 +4,36 @@ import { IRelaisSwitch, IRelaisV2, SwitchStateEnum, SwitchTypeEnum } from './con
 import { connect, MqttClient } from 'mqtt'
 import { executeFaultShutdown, publishWithBrokerAck, relayTransitionPlan } from './sensor-safety'
 import { publishRetainedShadowStatus } from './thermal-shadow'
+import { resolveMqttBrokerConfig } from './mqtt-topic-compat'
 
 export class Relais extends EventEmitter {
   platform: Platform
   config: IRelaisV2
   switches: IRelaisSwitch[]
   client?: MqttClient
+  /** Optional per-instance MQTT broker override (falls back to global `mqtt`). */
+  private readonly mqttOverride?: { url?: string; username?: string; password?: string }
   private readonly reportedRelayStates = new Map<number, { active: boolean; at: string }>()
   private readonly retainedShadowStatuses = new Map<string, string>()
 
-  constructor(platform: Platform, switches: IRelaisSwitch[]) {
+  constructor(platform: Platform, switches: IRelaisSwitch[], mqttOverride?: { url?: string; username?: string; password?: string }) {
     super()
 
     this.platform = platform
     this.config = platform.config.relais
     this.switches = switches
+    this.mqttOverride = mqttOverride
 
     this.platform.logger.info('Relais zone switches', this.switches)
-
   }
 
   async start(): Promise<void> {
     if (this.client) return
     this.platform.logger.debug('Relais.start() -- connecting to MQTT broker')
-    const client = connect('mqtt://localhost:1883', {
-      username: 'neo',
-      password: 'password'
+    const broker = resolveMqttBrokerConfig({ mqtt: this.platform.config.mqtt }, { mqtt: this.mqttOverride })
+    const client = connect(broker.url, {
+      ...(broker.username !== undefined ? { username: broker.username } : {}),
+      ...(broker.password !== undefined ? { password: broker.password } : {})
     })
     this.client = client
     client.on('error', err => {

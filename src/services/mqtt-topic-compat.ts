@@ -29,7 +29,32 @@ export interface IMqttTopics {
 
 /** Minimal structural type a consumer passes to the resolvers. */
 export interface InstanceMqttTopicConfig {
-  mqtt?: { topics?: Partial<IMqttTopics> }
+  mqtt?: { url?: string; username?: string; password?: string; topics?: Partial<IMqttTopics> }
+}
+
+export interface MqttBrokerConfig {
+  url: string
+  username?: string
+  password?: string
+}
+
+export const DEFAULT_BROKER_URL = 'mqtt://localhost:1883'
+
+/**
+ * Resolve the effective MQTT broker settings for one instance by merging the
+ * global `mqtt` block (default) with the instance's own `mqtt` overrides.
+ */
+export function resolveMqttBrokerConfig(
+  globalConfig: { mqtt?: MqttBrokerConfig } | undefined,
+  instance: InstanceMqttTopicConfig
+): MqttBrokerConfig {
+  const global = globalConfig?.mqtt
+  const local = instance.mqtt
+  return {
+    url: local?.url?.trim() && local.url !== '' ? local.url : (global?.url?.trim() !== '' && global?.url ? global.url : DEFAULT_BROKER_URL),
+    ...(local?.username !== undefined ? { username: local.username } : global?.username !== undefined ? { username: global.username } : {}),
+    ...(local?.password !== undefined ? { password: local.password } : global?.password !== undefined ? { password: global.password } : {})
+  }
 }
 
 export function resolveSensorTopic(instance: InstanceMqttTopicConfig): string {
