@@ -20,13 +20,13 @@ The original design notes described a shared heat element and hot-water relay. T
 
 1. `src/index.ts` awaits `Platform.create()`; configuration is loaded and validated before services are constructed or listeners are opened.
 2. `ConfigService.load()` parses and validates `./config.json`. Version-2 configs are backed up and atomically migrated to v3. A missing file gets an inert v3 template with no thermostat instances; malformed/invalid files fail before services start.
-3. Each configured thermostat's `start()` creates its relay/sensor MQTT clients and subscribes to a temperature topic. Current topic selection is hard-coded around one sensor ID; it is not a general mapping from configured sensor IDs to MQTT topics.
+3. Each configured thermostat's `start()` creates its relay/sensor MQTT clients and subscribes to the instance's configured `sensor` (probe reading) and `thermostatCmd` topics, and publishes the current heat-index temperature and relative humidity to the configured display topics plus a retained thermostat status/decision transcript.
 4. Temperature messages update in-memory state, append a CSV row, enter a four-hour temperature window capped at 1,024 samples, and call `evaluateChanges()`. `temperature-history.json` snapshots are persisted no more than once every 15 minutes.
 5. `evaluateChanges()` uses a fresh validated sensor sample and `HeatIndex` as the comfort/control value. Commands go to `relais.hostname/relais/<pin>` at QoS 1; incoming ON/OFF messages are the available MQTT-reported relay state. A broker PUBACK is not proof of physical relay actuation.
 6. `WeatherInfoService` optionally polls OpenWeatherMap every five minutes. The coordinates are currently hard-coded in `src/services/weather-info.ts`.
 7. The plain Node HTTP listener binds to the configured host/port. A separate Fastify server binds to `0.0.0.0` on `port + 1`.
 
-The thermostat MQTT connection currently targets `mqtt://localhost:1883` without authentication; the relay MQTT client also targets localhost and contains an in-source credential. `relais.hostname` is used as a topic prefix, not as the broker hostname. The `secure` relay option is not used by the active MQTT code.
+The thermostat MQTT connection currently targets `mqtt://localhost:1883` with an in-source credential; the relay MQTT client targets the same localhost broker with a separate in-source credential. Broker address and credentials are not yet configurable (tracked separately). `relais.hostname` is used as a relay topic prefix, not as the broker hostname. The `secure` relay option is not used by the active MQTT code.
 
 ## Requirements and local commands
 
@@ -48,7 +48,7 @@ node index.min.js
 
 Development mode makes the Fastify route prefix `/test`; production uses `/v1` unless `APP_VERSION` is set. The Fastify listener is on port `config.port + 1` (default 8081 when `config.port` is 8080). The plain HTTP listener uses `config.hostname` and `config.port`.
 
-Predictive preheat prototypes are shadow-only and issue no relay commands. Run `npm run preheat:poc` for the synthetic threshold example; run `npm run thermal:phase-poc -- --csv /path/to/data-log.csv` for deterministic per-switch coast/lag analysis with January training and February holdout. The runtime shadow transcript is published retained (QoS 1) to each exact per-instance `mqttTopics.thermostatStatus` entry; configure the sensor subscriptions in `mqttTopics.temperature`. The legacy sensor subscription and relay command/status topics remain supported. Example home topics: `site/home/master-bedroom/climate/temperature` and `site/home/living-space/climate/thermostat`. See [`docs/preheat-poc.md`](docs/preheat-poc.md) and [`docs/thermal-response-poc.md`](docs/thermal-response-poc.md).
+Predictive preheat prototypes are shadow-only and issue no relay commands. Run `npm run preheat:poc` for the synthetic threshold example; run `npm run thermal:phase-poc -- --csv /path/to/data-log.csv` for deterministic per-switch coast/lag analysis with January training and February holdout. The runtime shadow transcript is published retained (QoS 1) to the per-instance `mqtt.topics.thermostat` entry; the probe subscription is `mqtt.topics.sensor` and the display telemetry is published to `mqtt.topics.temperature` / `mqtt.topics.humidity`. Example home topics: `site/home/master-bedroom/climate/temperature` and `site/home/living-space/climate/thermostat`. See [`docs/preheat-poc.md`](docs/preheat-poc.md) and [`docs/thermal-response-poc.md`](docs/thermal-response-poc.md).
 
 ## Configuration
 
@@ -57,9 +57,15 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 - `version`, `hostname`, and `port`
 - `weatherMapApiKey`
 - `relais.hostname` (legacy relay command/status topic prefix) and `relais.secure`
-- `instances[]`: optional `name`, `temperatureSensor`, `mqttTopics.temperature[]` (additional exact sensor topics; legacy sensor topic remains subscribed), `mqttTopics.thermostatStatus[]` (exact retained status destinations), `mqttTopics.thermostatCommand[]` (exact inbound command topics; see below), `switches[]`, and `thermostatState`
+- `instances[]`: optional `name`, optional `sensor` (calibration/max-age), optional `comfort`, a `mqtt` block per instance, `switches[]` (kept at instance level, sibling of `mqtt`), and `thermostatState`
+- `mqtt.topics` — a single consolidated per-instance MQTT block. Every entry is one exact topic string (never an array); `sensor` is required, the rest optional. Roles:
+  - `sensor` (SUBSCRIBE): read-only reading from the room probe
+  - `thermostatCmd` (SUBSCRIBE): inbound setpoint/mode commands (see below)
+  - `temperature` (PUBLISH): current heat-index temperature for the client display
+  - `humidity` (PUBLISH): current relative humidity for the client display
+  - `thermostat` (PUBLISH): retained status/decision transcript
 - `thermostatState`: current/target temperature, current/target mode, humidity, and display units
-- `mqttTopics.thermostatCommand[]`: exact inbound MQTT topics the thermostat subscribes to for setpoint/mode control. Commands follow this payload contract:
+- `mqtt.topics.thermostatCmd`: exact inbound MQTT topic the thermostat subscribes to for setpoint/mode control. Commands follow this payload contract:
 
   ```json
   // Set target temperature (°C, range 5–21)

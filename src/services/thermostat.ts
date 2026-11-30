@@ -9,7 +9,7 @@ import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponse
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
 import type { TemperatureHistorySample } from './temperature-history'
 import { buildShadowTranscript } from './thermal-shadow'
-import { resolveTemperatureTopics, resolveThermostatCommandTopics, resolveThermostatStatusTopics } from './mqtt-topic-compat'
+import { resolveHumidityPublishTopic, resolveSensorTopic, resolveTemperaturePublishTopic, resolveThermostatCommandTopic, resolveThermostatStatusTopic } from './mqtt-topic-compat'
 import { parseMqttCommand } from './mqtt-command'
 import {
   DEFAULT_SENSOR_STALE_AFTER_MS,
@@ -62,12 +62,12 @@ export class Thermostat {
   private lastFaultShutdownFailures: { pinIndex: number; message: string }[] = []
 
   private readonly instance_name: string
-  private readonly commandTopics: string[]
+  private readonly commandTopic: string
 
   constructor(platform: Platform, instance_name: string = 'default') {
     this.platform = platform
     this.instance_name = instance_name
-    this.commandTopics = resolveThermostatCommandTopics(platform.config.instances.find((config) => (config.name ?? 'default') === instance_name) ?? {})
+    this.commandTopic = resolveThermostatCommandTopic(platform.config.instances.find((config) => (config.name ?? 'default') === instance_name) ?? {})
 
     this.platform.logger.debug(`Thermostat.constructor() -- Constructed new instance of Thermostat()`)
 
@@ -128,18 +128,26 @@ export class Thermostat {
     await this.relais.start()
     await this.weatherInfo.start()
 
-    const topics = [...new Set([...resolveTemperatureTopics(this.instance), ...this.commandTopics])]
-    const sensorClient = connect('mqtt://localhost:1883')
+    const sensorTopic = resolveSensorTopic(this.instance)
+    const subscribeTopics = [sensorTopic, this.commandTopic].filter(topic => typeof topic === 'string' && topic.length > 0)
+    const sensorClient = connect('mqtt://localhost:1883', {
+      username: 'neo',
+      password: 'password'
+    })
     this.sensorClient = sensorClient
     sensorClient.on('connect', () => {
       this.platform.logger.info('Connected to MQTT server')
-      sensorClient.subscribe(topics, err => {
+      if (subscribeTopics.length === 0) {
+        this.platform.logger.warn(`No MQTT sensor or command topic configured for instance '${this.instance_name}'`)
+        return
+      }
+      sensorClient.subscribe(subscribeTopics, err => {
         if (err) {
-          this.platform.logger.error('Could not subscribe to thermostat sensor topics', topics, err)
-          void this.enterSensorFault('SENSOR_MQTT_ERROR', `Could not subscribe to sensor topics: ${err.message}`)
+          this.platform.logger.error('Could not subscribe to thermostat topics', subscribeTopics, err)
+          void this.enterSensorFault('SENSOR_MQTT_ERROR', `Could not subscribe to thermostat topics: ${err.message}`)
           return
         }
-        this.platform.logger.debug(`Subscribed to thermostat topics: ${topics.join(', ')}`)
+        this.platform.logger.debug(`Subscribed to thermostat topics: ${subscribeTopics.join(', ')}`)
       })
     })
     sensorClient.on('error', err => {
@@ -148,7 +156,7 @@ export class Thermostat {
     })
     sensorClient.on('message', (topic, payload, packet) => {
       this.platform.logger.debug('Received Message:', topic, payload.toString())
-      if (this.commandTopics.includes(topic)) {
+      if (this.commandTopic === topic) {
         void this.handleMqttCommand(payload, Boolean(packet?.retain)).catch(err => {
           this.platform.logger.error('Failed to process thermostat command message', err)
         })
@@ -277,10 +285,10 @@ export class Thermostat {
 
   private async publishShadowTranscript(force: boolean = false, lifecycle?: 'starting' | 'running' | 'stopping' | 'stopped'): Promise<void> {
     try {
-      const statusTopics = resolveThermostatStatusTopics(this.instance)
-      if (statusTopics.length === 0) {
+      const statusTopic = resolveThermostatStatusTopic(this.instance)
+      if (!statusTopic) {
         if (!this.shadowStatusTopicsWarningLogged) {
-          this.platform.logger.warn(`No MQTT thermostat status topics configured for instance '${this.instance_name}'`)
+          this.platform.logger.warn(`No MQTT thermostat status topic configured for instance '${this.instance_name}'`)
           this.shadowStatusTopicsWarningLogged = true
         }
         return
@@ -328,7 +336,7 @@ export class Thermostat {
       if (!force && signature === this.lastShadowDecisionSignature && now - this.lastShadowPublishedAtMs < 5 * 60_000) return
       this.lastShadowDecisionSignature = signature
       this.lastShadowPublishedAtMs = now
-      await this.relais.publishShadowStatus(statusTopics, transcript)
+      await this.relais.publishShadowStatus([statusTopic], transcript)
     } catch (error) {
       // Shadow telemetry must never affect thermostat control.
       this.platform.logger.warn('Thermostat shadow transcript publish failed; control is unchanged', error)
@@ -396,6 +404,7 @@ export class Thermostat {
 
     await this.fs.writeAppendFile(`data-log-${this.instance_name}.csv`, Buffer.from(`${date.toISOString().replace('T', ' ').substring(0, 19)},${this.state.currentHeatingCoolingState},${this.state.targetHeatingCoolingState},${this.state.currentTemperature},${this.state.targetTemperature},${this.currentForecast ? this.currentForecast.main.temp : 0},${this.HeatIndex}\n`))
     this.recordShadowSample(date.getTime())
+    this.publishDisplayValues()
 
     try {
       await this.addHistoryEntry(date, checked.sample.temperatureC)
@@ -404,6 +413,26 @@ export class Thermostat {
     }
 
     await this.evaluateChanges()
+  }
+
+  /** Publish the current heat-index temperature and relative humidity to their
+   * configured display topics. Non-retained, best-effort: display telemetry must
+   * never affect control. */
+  private publishDisplayValues(): void {
+    const topics = {
+      temperature: resolveTemperaturePublishTopic(this.instance),
+      humidity: resolveHumidityPublishTopic(this.instance)
+    }
+    const client = this.sensorClient
+    if (!client?.connected || !topics.temperature && !topics.humidity) return
+    const payloads: { topic: string; value: number }[] = []
+    if (topics.temperature) payloads.push({ topic: topics.temperature, value: this.HeatIndex })
+    if (topics.humidity) payloads.push({ topic: topics.humidity, value: this.CurrentRelativeHumidity })
+    for (const { topic, value } of payloads) {
+      client.publish(topic, String(value), { qos: 0, retain: false }, (err) => {
+        if (err) this.platform.logger.debug('Thermostat.publishDisplayValues() -- publish failed (best-effort)', topic, err)
+      })
+    }
   }
 
   private async enterSensorFault(code: 'SENSOR_INVALID' | 'SENSOR_STALE' | 'SENSOR_MQTT_ERROR', message: string): Promise<void> {
@@ -463,25 +492,6 @@ export class Thermostat {
     this.platform.logger.info('Thermostat.addHistoryEntry() -- added sample to bounded temperatureHistory.')
     if (await this.writeTemperatureHistoryIfDue(Date.now())) {
       this.platform.logger.info('Thermostat.addHistoryEntry() -- persisted bounded temperature history snapshot.')
-    }
-  }
-
-  async getSensorData() {
-    try {
-      const result = await fetch(this.sensorUrl)
-      const response: { data: { temperature: number, humidity: number, date: Date | string }[] } = await result.json()
-      const data = response.data
-      const lastSeen = data[0].date instanceof Date ? data[0].date : new Date(data[0].date)
-      if (!Number.isFinite(lastSeen.getTime())) throw new Error('Sensor API returned an invalid sample date')
-
-      this.state.currentTemperature = data[0].temperature
-      this.state.currentRelativeHumidity = data[0].humidity
-      this.platform.logger.log('Thermostat.getSensorData() -- HeatIndex', this.HeatIndex)
-      this.platform.logger.info(`Thermostat.getSensorData() -- data is from ${lastSeen}.`)
-      await this.addHistoryEntry(lastSeen, data[0].temperature)
-      await this.evaluateChanges()
-    } catch (err) {
-      this.platform.logger.error('Thermostat.getSensorData() -- error while running getSensorData()', err)
     }
   }
 
@@ -706,10 +716,6 @@ export class Thermostat {
     } finally {
       this.temperatureHistoryWriteInFlight = false
     }
-  }
-
-  private get sensorUrl() {
-    return `https://api.jamievangeysel.be/v1/neo/devices/${this.instance.temperatureSensor}/data`
   }
 
   /**

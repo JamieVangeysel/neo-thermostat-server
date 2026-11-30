@@ -3,51 +3,38 @@ import test from 'node:test'
 
 const topicsModule = await import('../src/services/mqtt-topic-compat.ts').catch(() => null)
 
-test('keeps the legacy sensor topic and adds configured site-layout subscriptions', () => {
+test('resolves the single configured sensor subscription topic and never guesses it', () => {
+  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
+  assert.equal(topicsModule.resolveSensorTopic({
+    mqtt: { topics: { sensor: 'site/home/living/climate/temperature' } }
+  }), 'site/home/living/climate/temperature')
+  assert.equal(topicsModule.resolveSensorTopic({ name: 'unconfigured' }), '')
+})
+
+test('resolves the single command, status, temperature and humidity topics', () => {
   assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
   const instance = {
-    temperatureSensor: '68bc45c0f8dd63bd13a54c511242b2eead672bcbb3358c2e747a95b189bff31e1450908a61ed6ea3f33efb69c2b510f7',
-    mqttTopics: { temperature: ['site/home/master-bedroom/climate/temperature'] }
+    mqtt: {
+      topics: {
+        sensor: 'site/home/living/climate/temperature',
+        thermostatCmd: 'site/home/living-space/climate/thermostat/set',
+        thermostat: 'site/home/living-space/climate/thermostat',
+        temperature: 'site/home/living-space/climate/temperature-display',
+        humidity: 'site/home/living-space/climate/humidity'
+      }
+    }
   }
-  assert.deepEqual(topicsModule.resolveTemperatureTopics(instance), [
-    '3B2702/sensor',
-    'site/home/master-bedroom/climate/temperature'
-  ])
+  assert.equal(topicsModule.resolveThermostatCommandTopic(instance), 'site/home/living-space/climate/thermostat/set')
+  assert.equal(topicsModule.resolveThermostatStatusTopic(instance), 'site/home/living-space/climate/thermostat')
+  assert.equal(topicsModule.resolveTemperaturePublishTopic(instance), 'site/home/living-space/climate/temperature-display')
+  assert.equal(topicsModule.resolveHumidityPublishTopic(instance), 'site/home/living-space/climate/humidity')
 })
 
-test('does not synthesize thermostat status topics; publishes exactly configured paths', () => {
+test('returns empty strings for optional publish topics that are not configured', () => {
   assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
-  assert.deepEqual(topicsModule.resolveThermostatStatusTopics({
-    name: 'default',
-    mqttTopics: { thermostatStatus: ['site/home/living-space/climate/thermostat'] }
-  }), ['site/home/living-space/climate/thermostat'])
-  assert.deepEqual(topicsModule.resolveThermostatStatusTopics({
-    name: 'apt',
-    mqttTopics: { thermostatStatus: ['site/apt/living-room/climate/thermostat'] }
-  }), ['site/apt/living-room/climate/thermostat'])
-  assert.deepEqual(topicsModule.resolveThermostatStatusTopics({ name: 'unconfigured' }), [])
-})
-
-test('deduplicates configured legacy/site sensor paths', () => {
-  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
-  assert.deepEqual(topicsModule.resolveTemperatureTopics({
-    temperatureSensor: 'other-id',
-    mqttTopics: { temperature: ['03D3CE/sensor', 'site/apt/living-room/climate/temperature'] }
-  }), ['03D3CE/sensor', 'site/apt/living-room/climate/temperature'])
-})
-
-test('resolves exactly the configured command topics and never guesses them', () => {
-  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
-  assert.deepEqual(topicsModule.resolveThermostatCommandTopics({
-    name: 'default',
-    mqttTopics: { thermostatCommand: ['site/home/living-space/climate/thermostat/set'] }
-  }), ['site/home/living-space/climate/thermostat/set'])
-  assert.deepEqual(topicsModule.resolveThermostatCommandTopics({ name: 'apt' }), [])
-})
-
-test('deduplicates configured command topics', () => {
-  assert.ok(topicsModule, 'MQTT topic compatibility helper should exist')
-  assert.deepEqual(topicsModule.resolveThermostatCommandTopics({
-    mqttTopics: { thermostatCommand: ['site/home/living-space/climate/set', 'site/home/living-space/climate/set'] }
-  }), ['site/home/living-space/climate/set'])
+  const instance = { mqtt: { topics: { sensor: 'site/home/living/climate/temperature' } } }
+  assert.equal(topicsModule.resolveThermostatCommandTopic(instance), '')
+  assert.equal(topicsModule.resolveThermostatStatusTopic(instance), '')
+  assert.equal(topicsModule.resolveTemperaturePublishTopic(instance), '')
+  assert.equal(topicsModule.resolveHumidityPublishTopic(instance), '')
 })
