@@ -588,7 +588,16 @@ export class Thermostat {
           return
 
         case HeatingCoolingStateEnum.AUTO:
-          // this code will be added in the future when we take into account outside weather and time of the year
+          // AUTO is currently a heating-only cycle. COOL is not implemented and
+          // there is no active cooling hardware installed (issue #178), so AUTO
+          // must never engage cooling. Until the weather/time-of-year AUTO logic
+          // lands, AUTO behaves exactly like HEAT: it turns heating on when the
+          // (heat-index) temperature drifts below `heatingMin` and off once it
+          // reaches `heatingMax`. This also fixes severe overheating: previously
+          // the AUTO branch was a no-op stub, so heat left running from an earlier
+          // HEAT/COOL mode was never switched off at the setpoint.
+          this.platform.logger.debug('Thermostat.evaluateChanges() -- target is AUTO, running the heating-only cycle (handleHeatState)')
+          await this.handleHeatState(currentTemp)
           return
       }
     } catch (err) {
