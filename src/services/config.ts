@@ -1,5 +1,4 @@
 import type { ThermostatState } from './thermostat'
-import type { IThermostatMqttTopics } from './mqtt-topic-compat'
 export { ConfigService, validateConfig } from './config-service'
 export type { ConfigLogger } from './config-service'
 
@@ -23,16 +22,48 @@ export interface IConfigV3 {
   weatherMapApiKey: string
   mongoDB?: IMongoDBConfig
   relais: IRelaisV2
+  /** Global MQTT broker default (url + credentials) for every instance. */
+  mqtt?: IMqttBrokerConfig
   instances: IThermostatInstanceConfig[]
 }
 
+/** MQTT broker connection settings (address and optional credentials). */
+export interface IMqttBrokerConfig {
+  /** Broker URL, e.g. `mqtt://192.168.1.50:1883`, `mqtts://...`, `ws://...`. */
+  url: string
+  username?: string
+  password?: string
+}
+
 export interface ISensorConfig {
-  /** Explicit MQTT topic for this zone's room sensor (no hash-to-topic inference). */
-  topic: string
   /** Degrees Celsius added to the raw reading before state/logging. */
   calibrationOffsetC: number
   /** Maximum accepted sample age in milliseconds before the reading is stale. */
   maxAgeMs: number
+}
+
+/**
+ * Consolidated per-instance MQTT block. `topics` replaces the old spread of
+ * `temperatureSensor` + `mqttTopics.*[]`; every entry is a single exact topic
+ * string (see `mqtt-topic-compat.ts` for each role).
+ */
+export interface IThermostatMqtt {
+  /** Optional per-instance broker override (falls back to the global `mqtt` block). */
+  url?: string
+  username?: string
+  password?: string
+  topics: {
+    /** SUBSCRIBE — read-only reading from the room probe. Required. */
+    sensor: string
+    /** SUBSCRIBE — inbound setpoint/mode commands. Optional. */
+    thermostatCmd?: string
+    /** PUBLISH — current heat-index temperature for the client display. Optional. */
+    temperature?: string
+    /** PUBLISH — current relative humidity for the client display. Optional. */
+    humidity?: string
+    /** PUBLISH — retained status/decision transcript. Optional. */
+    thermostat?: string
+  }
 }
 
 export interface ISchedulePeriod {
@@ -56,10 +87,9 @@ export interface IComfortConfig {
 
 export interface IThermostatInstanceConfig {
   name?: string
-  temperatureSensor: string
   sensor?: ISensorConfig
   comfort?: IComfortConfig
-  mqttTopics?: IThermostatMqttTopics
+  mqtt?: IThermostatMqtt
   thermostatState: ThermostatState
   switches: IRelaisSwitch[]
 }

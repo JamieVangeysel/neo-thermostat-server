@@ -1,44 +1,78 @@
-export interface IThermostatMqttTopics {
-  /** Additional exact sensor topics to subscribe to; include legacy and/or site-layout topics. */
-  temperature?: string[]
-  /** Exact retained status topics to publish to; may include multiple compatible layouts. */
-  thermostatStatus?: string[]
-  /** Exact command topics to subscribe to for inbound setpoint/mode control. */
-  thermostatCommand?: string[]
+/**
+ * Consolidated per-instance MQTT topic configuration.
+ *
+ * Each thermostat instance now describes its entire MQTT wiring in one
+ * `mqtt.topics` block. Every entry is a single exact topic string (never an
+ * array, never inferred), which removes the old spread of `temperatureSensor`
+ * + `mqttTopics.*[]` across the instance record.
+ *
+ * Roles:
+ * - `sensor`       SUBSCRIBE  read-only reading from the room probe
+ * - `thermostatCmd` SUBSCRIBE inbound setpoint/mode commands
+ * - `temperature`  PUBLISH     current heat-index temperature (client display)
+ * - `humidity`     PUBLISH     current relative humidity (client display)
+ * - `thermostat`   PUBLISH     retained status/decision transcript
+ */
+
+export interface IMqttTopics {
+  /** SUBSCRIBE — read-only reading from the room probe. */
+  sensor: string
+  /** SUBSCRIBE — inbound setpoint/mode commands. */
+  thermostatCmd: string
+  /** PUBLISH — current heat-index temperature for the client display. */
+  temperature: string
+  /** PUBLISH — current relative humidity for the client display. */
+  humidity: string
+  /** PUBLISH — retained status/decision transcript. */
+  thermostat: string
 }
 
+/** Minimal structural type a consumer passes to the resolvers. */
 export interface InstanceMqttTopicConfig {
-  temperatureSensor?: string
-  mqttTopics?: IThermostatMqttTopics
+  mqtt?: { url?: string; username?: string; password?: string; topics?: Partial<IMqttTopics> }
 }
 
-const LEGACY_LIVING_SENSOR_ID = '68bc45c0f8dd63bd13a54c511242b2eead672bcbb3358c2e747a95b189bff31e1450908a61ed6ea3f33efb69c2b510f7'
-
-/** Preserve the old sensor topic and add all explicitly configured topics. */
-export function resolveTemperatureTopics(instance: InstanceMqttTopicConfig): string[] {
-  const legacyTopic = instance.temperatureSensor === LEGACY_LIVING_SENSOR_ID
-    ? '3B2702/sensor'
-    : '03D3CE/sensor'
-  return uniqueTopics([legacyTopic, ...(instance.mqttTopics?.temperature ?? [])])
+export interface MqttBrokerConfig {
+  url: string
+  username?: string
+  password?: string
 }
 
-/** Status topics are never guessed; publish exactly the paths configured per instance. */
-export function resolveThermostatStatusTopics(instance: InstanceMqttTopicConfig): string[] {
-  return uniqueTopics(instance.mqttTopics?.thermostatStatus ?? [])
-}
+export const DEFAULT_BROKER_URL = 'mqtt://localhost:1883'
 
-/** Command topics are never guessed; subscribe exactly to the paths configured per instance. */
-export function resolveThermostatCommandTopics(instance: InstanceMqttTopicConfig): string[] {
-  return uniqueTopics(instance.mqttTopics?.thermostatCommand ?? [])
-}
-
-function uniqueTopics(topics: string[]): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const topic of topics) {
-    if (typeof topic !== 'string' || topic.length === 0 || seen.has(topic)) continue
-    seen.add(topic)
-    result.push(topic)
+/**
+ * Resolve the effective MQTT broker settings for one instance by merging the
+ * global `mqtt` block (default) with the instance's own `mqtt` overrides.
+ */
+export function resolveMqttBrokerConfig(
+  globalConfig: { mqtt?: MqttBrokerConfig } | undefined,
+  instance: InstanceMqttTopicConfig
+): MqttBrokerConfig {
+  const global = globalConfig?.mqtt
+  const local = instance.mqtt
+  return {
+    url: local?.url?.trim() && local.url !== '' ? local.url : (global?.url?.trim() !== '' && global?.url ? global.url : DEFAULT_BROKER_URL),
+    ...(local?.username !== undefined ? { username: local.username } : global?.username !== undefined ? { username: global.username } : {}),
+    ...(local?.password !== undefined ? { password: local.password } : global?.password !== undefined ? { password: global.password } : {})
   }
-  return result
+}
+
+export function resolveSensorTopic(instance: InstanceMqttTopicConfig): string {
+  return instance.mqtt?.topics?.sensor ?? ''
+}
+
+export function resolveThermostatCommandTopic(instance: InstanceMqttTopicConfig): string {
+  return instance.mqtt?.topics?.thermostatCmd ?? ''
+}
+
+export function resolveTemperaturePublishTopic(instance: InstanceMqttTopicConfig): string {
+  return instance.mqtt?.topics?.temperature ?? ''
+}
+
+export function resolveHumidityPublishTopic(instance: InstanceMqttTopicConfig): string {
+  return instance.mqtt?.topics?.humidity ?? ''
+}
+
+export function resolveThermostatStatusTopic(instance: InstanceMqttTopicConfig): string {
+  return instance.mqtt?.topics?.thermostat ?? ''
 }

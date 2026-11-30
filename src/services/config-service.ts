@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
-import type { IConfig, IConfigV3 } from './config'
+import type { IConfig, IConfigV3, IThermostatInstanceConfig } from './config'
 
 export interface ConfigLogger {
   debug?: (...args: any[]) => void
@@ -33,9 +33,26 @@ function isValidTimeZone (timeZone: string | undefined): boolean {
   }
 }
 
+function isValidUrl (value: unknown): value is string {
+  if (typeof value !== 'string' || value.trim() === '') return false
+  try {
+    const u = new URL(value)
+    return ['mqtt:', 'mqtts:', 'ws:', 'wss:', 'tcp:', 'tls:'].includes(u.protocol)
+  } catch {
+    return false
+  }
+}
+
 function isValidTopic (topic: unknown): topic is string {
   return typeof topic === 'string' && topic.length > 0 && topic.trim() === topic &&
     !/[\u0000\r\n]/.test(topic) && !EXACT_TOPIC_HINT.test(topic)
+}
+
+const LEGACY_LIVING_SENSOR_ID = '68bc45c0f8dd63bd13a54c511242b2eead672bcbb3358c2e747a95b189bff31e1450908a61ed6ea3f33efb69c2b510f7'
+
+/** Legacy v2 sensor-id -> topic mapping; only used as a v2 migration fallback. */
+function legacySensorTopic (temperatureSensor: string | undefined): string {
+  return temperatureSensor === LEGACY_LIVING_SENSOR_ID ? '3B2702/sensor' : '03D3CE/sensor'
 }
 
 export function validateConfig(value: unknown): asserts value is IConfigV3 {
@@ -49,11 +66,22 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
   if (!isRecord(value.relais) || typeof value.relais.hostname !== 'string' || value.relais.hostname.trim() === '' || typeof value.relais.secure !== 'boolean') {
     throw new Error("Invalid config: 'relais' must contain hostname and secure fields")
   }
+  if (value.mqtt !== undefined) {
+    const globalPrefix = 'mqtt'
+    if (!isRecord(value.mqtt)) throw new Error(`Invalid config: '${globalPrefix}' must be an object`)
+    if (!isValidUrl(value.mqtt.url)) {
+      throw new Error(`Invalid config: '${globalPrefix}.url' must be a valid mqtt/mqtts/ws/wss/tcp/tls URL`)
+    }
+    for (const field of ['username', 'password']) {
+      if (value.mqtt[field] !== undefined && typeof value.mqtt[field] !== 'string') {
+        throw new Error(`Invalid config: '${globalPrefix}.${field}' must be a string`)
+      }
+    }
+  }
   if (!Array.isArray(value.instances)) throw new Error("Invalid config: 'instances' must be an array")
 
   const names = new Set<string>()
-  const sensorIds = new Set<string>()
-  const sensorTopics = new Set<string>()
+  const sensorSubTopics = new Set<string>()
   for (const [index, instance] of value.instances.entries()) {
     const prefix = `instances[${index}]`
     if (!isRecord(instance)) throw new Error(`Invalid config: '${prefix}' must be an object`)
@@ -61,30 +89,16 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
     if (typeof name !== 'string' || name.trim() === '') throw new Error(`Invalid config: '${prefix}.name' must be a non-empty string`)
     if (names.has(name)) throw new Error(`Invalid config: duplicate instance name '${name}'`)
     names.add(name)
-    if (typeof instance.temperatureSensor !== 'string' || instance.temperatureSensor.trim() === '') {
-      throw new Error(`Invalid config: '${prefix}.temperatureSensor' is required`)
-    }
-    if (sensorIds.has(instance.temperatureSensor)) {
-      throw new Error(`Invalid config: sensor '${instance.temperatureSensor}' is assigned to more than one zone`)
-    }
-    sensorIds.add(instance.temperatureSensor)
 
     if (instance.sensor !== undefined) {
       const sensorPrefix = `${prefix}.sensor`
       if (!isRecord(instance.sensor)) throw new Error(`Invalid config: '${sensorPrefix}' must be an object`)
-      if (!isValidTopic(instance.sensor.topic)) {
-        throw new Error(`Invalid config: '${sensorPrefix}.topic' must be a non-empty exact topic without wildcards`)
-      }
       if (typeof instance.sensor.calibrationOffsetC !== 'number' || !Number.isFinite(instance.sensor.calibrationOffsetC)) {
         throw new Error(`Invalid config: '${sensorPrefix}.calibrationOffsetC' must be finite`)
       }
       if (!Number.isInteger(instance.sensor.maxAgeMs) || instance.sensor.maxAgeMs < 1) {
         throw new Error(`Invalid config: '${sensorPrefix}.maxAgeMs' must be a positive integer`)
       }
-      if (sensorTopics.has(instance.sensor.topic)) {
-        throw new Error(`Invalid config: sensor topic '${instance.sensor.topic}' is assigned to more than one zone`)
-      }
-      sensorTopics.add(instance.sensor.topic)
     }
 
     if (instance.comfort !== undefined) {
@@ -138,21 +152,35 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
         throw new Error(`Invalid config: '${comfortPrefix}.co2AdvisoryPpm' must be a positive integer`)
       }
     }
-    if (instance.mqttTopics !== undefined) {
-      if (!isRecord(instance.mqttTopics)) throw new Error(`Invalid config: '${prefix}.mqttTopics' must be an object`)
-      for (const topicGroup of ['temperature', 'thermostatStatus', 'thermostatCommand']) {
-        const topics = instance.mqttTopics[topicGroup]
-        if (topics === undefined) continue
-        if (!Array.isArray(topics)) throw new Error(`Invalid config: '${prefix}.mqttTopics.${topicGroup}' must be an array`)
-        for (const [topicIndex, topic] of topics.entries()) {
-          if (typeof topic !== 'string' || topic.length === 0 || topic.trim() !== topic || /[\u0000\r\n]/.test(topic)) {
-            throw new Error(`Invalid config: '${prefix}.mqttTopics.${topicGroup}[${topicIndex}]' must be a non-empty exact topic`)
-          }
-          if (/[+#]/.test(topic)) {
-            throw new Error(`Invalid config: '${prefix}.mqttTopics.${topicGroup}[${topicIndex}]' must be an exact topic without wildcards`)
-          }
+    if (instance.mqtt !== undefined) {
+      const mqttPrefix = `${prefix}.mqtt`
+      if (!isRecord(instance.mqtt)) throw new Error(`Invalid config: '${mqttPrefix}' must be an object`)
+      if (instance.mqtt.url !== undefined && !isValidUrl(instance.mqtt.url)) {
+        throw new Error(`Invalid config: '${mqttPrefix}.url' must be a valid mqtt/mqtts/ws/wss/tcp/tls URL`)
+      }
+      for (const field of ['username', 'password']) {
+        if (instance.mqtt[field] !== undefined && typeof instance.mqtt[field] !== 'string') {
+          throw new Error(`Invalid config: '${mqttPrefix}.${field}' must be a string`)
         }
       }
+      if (!isRecord(instance.mqtt.topics)) throw new Error(`Invalid config: '${mqttPrefix}.topics' must be an object`)
+      const topicKeys = ['sensor', 'thermostatCmd', 'thermostat', 'temperature', 'humidity']
+      for (const key of topicKeys) {
+        const topic = instance.mqtt.topics[key]
+        if (topic === undefined) {
+          if (key === 'sensor') {
+            throw new Error(`Invalid config: '${mqttPrefix}.topics.sensor' is required`)
+          }
+          continue
+        }
+        if (!isValidTopic(topic)) {
+          throw new Error(`Invalid config: '${mqttPrefix}.topics.${key}' must be a non-empty exact topic without wildcards`)
+        }
+      }
+      if (sensorSubTopics.has(instance.mqtt.topics.sensor)) {
+        throw new Error(`Invalid config: sensor topic '${instance.mqtt.topics.sensor}' is assigned to more than one zone`)
+      }
+      sensorSubTopics.add(instance.mqtt.topics.sensor)
     }
     if (!Array.isArray(instance.switches)) throw new Error(`Invalid config: '${prefix}.switches' must be an array`)
     const pins = new Set<number>()
@@ -248,6 +276,21 @@ export class ConfigService {
       return migrated
     }
 
+    if (this.needsLegacyTopicMigration(raw)) {
+      const migrated = this.migrateLegacyTopics(raw)
+      try {
+        validateConfig(migrated)
+      } catch (error) {
+        this.logger.error?.('ConfigService.load() -- migrated topic config failed validation', error)
+        throw error
+      }
+      const backupPath = `${this.filePath}.v3-topics.${Date.now()}.${randomUUID()}.bak`
+      await fs.copyFile(this.filePath, backupPath, fsConstants.COPYFILE_EXCL)
+      await this.writeAtomically(migrated)
+      this.logger.info?.(`Migrated v3 config to consolidated mqtt.topics; preserved original as '${path.basename(backupPath)}'`)
+      return migrated
+    }
+
     try {
       validateConfig(raw)
     } catch (error) {
@@ -256,6 +299,51 @@ export class ConfigService {
     }
     this.logger.info?.('ConfigService.load() -- validated config v3')
     return raw
+  }
+
+  /** True when a v3 config still carries the legacy spread of MQTT/sensor fields. */
+  private needsLegacyTopicMigration(config: any): boolean {
+    return Array.isArray(config.instances) && config.instances.some((instance: any) =>
+      isRecord(instance) && ('temperatureSensor' in instance || 'mqttTopics' in instance ||
+        (isRecord(instance.sensor) && 'topic' in (instance.sensor as any)))
+    )
+  }
+
+  private migrateLegacyTopics(config: IConfigV3): IConfigV3 {
+    const instances = config.instances.map((instance) => {
+      const raw = instance as any
+      const legacyTopics = isRecord(raw.mqttTopics) ? raw.mqttTopics : {}
+      const legacySensor = isRecord(raw.sensor) ? raw.sensor : undefined
+
+      // Carry configured explicit topics across as single strings (no inference);
+      // a legacy array collapses to its first configured entry.
+      const topics: Record<string, string> = {}
+      const sensorSub = legacySensor?.topic ?? legacyTopics.sensor ?? legacyTopics.temperature?.[0]
+      if (typeof sensorSub === 'string' && sensorSub.length > 0) topics.sensor = sensorSub
+
+      const thermostatPublish = legacyTopics.thermostat?.[0] ?? legacyTopics.thermostatStatus?.[0]
+      if (typeof thermostatPublish === 'string' && thermostatPublish.length > 0) topics.thermostat = thermostatPublish
+
+      const commandSub = legacyTopics.thermostatCmd?.[0] ?? legacyTopics.thermostatCommand?.[0]
+      if (typeof commandSub === 'string' && commandSub.length > 0) topics.thermostatCmd = commandSub
+
+      const temperaturePublish = legacyTopics.temperaturePublish ?? legacyTopics.temperature?.[0]
+      if (typeof temperaturePublish === 'string' && temperaturePublish.length > 0) topics.temperature = temperaturePublish
+
+      if (typeof legacyTopics.humidity === 'string' && legacyTopics.humidity.length > 0) topics.humidity = legacyTopics.humidity
+
+      const migrated: Record<string, any> = { ...instance }
+      delete migrated.temperatureSensor
+      delete migrated.mqttTopics
+      if (legacySensor !== undefined) {
+        migrated.sensor = { calibrationOffsetC: legacySensor.calibrationOffsetC, maxAgeMs: legacySensor.maxAgeMs }
+      }
+      if (instance.mqtt === undefined && (Object.keys(topics).length > 0 || legacySensor !== undefined)) {
+        migrated.mqtt = { topics }
+      }
+      return migrated as IThermostatInstanceConfig
+    })
+    return { ...config, instances }
   }
 
   async save(config: IConfigV3): Promise<boolean> {
@@ -303,7 +391,9 @@ export class ConfigService {
       },
       instances: [{
         name: config.instance ?? 'default',
-        temperatureSensor: config.temperatureSensor,
+        // v2 carried no explicit MQTT topics; preserve the single legacy sensor
+        // subscription so the migrated config still reads the same probe.
+        mqtt: { topics: { sensor: legacySensorTopic(config.temperatureSensor) } },
         thermostatState: config.thermostatState,
         switches
       }]

@@ -15,11 +15,14 @@ const baseState = {
 
 const baseInstance = {
   name: 'living',
-  temperatureSensor: 'sensor-living',
   thermostatState: baseState,
   switches: [],
+  mqtt: {
+    topics: {
+      sensor: 'site/home/living/climate/temperature'
+    }
+  },
   sensor: {
-    topic: 'site/home/living/climate/temperature',
     calibrationOffsetC: 0.5,
     maxAgeMs: 600000
   },
@@ -87,19 +90,18 @@ test('valid v3 config with sensor and comfort passes validation', () => {
 test('config without the optional sensor/comfort blocks still validates', () => {
   const lean = {
     name: 'living',
-    temperatureSensor: 'sensor-living',
     thermostatState: baseState,
     switches: []
   }
   assert.doesNotThrow(() => configService.validateConfig(v3([lean])))
 })
 
-test('sensor topic must be exact and non-empty', () => {
+test('sensor subscription topic must be exact and non-empty', () => {
   assert.throws(() => configService.validateConfig(v3([{
-    ...baseInstance, sensor: { ...baseInstance.sensor, topic: 'site/+/wildcard' }
+    ...baseInstance, mqtt: { topics: { sensor: 'site/+/wildcard' } }
   }])), /topic/i)
   assert.throws(() => configService.validateConfig(v3([{
-    ...baseInstance, sensor: { ...baseInstance.sensor, topic: '' }
+    ...baseInstance, mqtt: { topics: { sensor: '' } }
   }])), /topic/i)
 })
 
@@ -112,14 +114,17 @@ test('sensor calibration must be finite and maxAge a positive integer', () => {
   }])), /maxAge/i)
 })
 
-test('each zone owns a distinct sensor (id and topic uniqueness)', () => {
-  const second = { ...baseInstance, ...baseInstance, name: 'bedroom', temperatureSensor: 'sensor-living' }
-  assert.throws(() => configService.validateConfig(v3([baseInstance, second])), /more than one zone/i)
-  const sameTopic = {
-    ...baseInstance, name: 'bedroom', temperatureSensor: 'sensor-bedroom',
-    sensor: { ...baseInstance.sensor, topic: 'site/home/living/climate/temperature' }
+test('each zone owns a distinct sensor subscription topic', () => {
+  const sharingTopic = {
+    ...baseInstance, name: 'bedroom',
+    mqtt: { topics: { sensor: 'site/home/living/climate/temperature' } }
   }
-  assert.throws(() => configService.validateConfig(v3([baseInstance, sameTopic])), /more than one zone/i)
+  assert.throws(() => configService.validateConfig(v3([baseInstance, sharingTopic])), /more than one zone/i)
+  const distinct = {
+    ...baseInstance, name: 'bedroom',
+    mqtt: { topics: { sensor: 'site/home/bedroom/climate/temperature' } }
+  }
+  assert.doesNotThrow(() => configService.validateConfig(v3([baseInstance, distinct])))
 })
 
 test('comfort timezone must be a valid IANA zone', () => {
