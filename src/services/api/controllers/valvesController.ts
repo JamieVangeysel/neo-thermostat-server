@@ -1,6 +1,5 @@
 import { FastifyReply, FastifyRequest } from 'fastify'
 import { Platform } from '../../../platform'
-import { IRelaisSwitch } from '../../config'
 import { Thermostat } from '../../thermostat'
 
 export default async function valvesController(fastify: any) {
@@ -17,10 +16,10 @@ async function handleGetValves(request: FastifyRequest, reply: FastifyReply) {
   let response: FastifyReply
 
   try {
-    const allSwitches: IRelaisSwitch[] = platform.config.instances.reduce((prev, curr) => prev.concat(curr.switches), [])
-    const valves: IRelaisSwitch[] = allSwitches.filter(e => ['HEAT_VALVE', 'COOL_VALVE'].includes(e.type))
+    const allSwitches = platform.stateService.allRuntimeSwitches()
+    const valves = allSwitches.filter(e => ['HEAT_VALVE', 'COOL_VALVE'].includes(e.type))
 
-    function mapValve(valve: IRelaisSwitch) {
+    function mapValve(valve: { instanceName: string; pinIndex: number; type: string; active: boolean }) {
       return {
         id: valve.pinIndex,
         name: `${valve.type} ${valve.pinIndex}`,
@@ -52,9 +51,8 @@ async function handleGetValveActive(request: FastifyRequest<{ Params: { id: numb
   const start = performance.now()
   let response: FastifyReply
   try {
-    const allSwitches: IRelaisSwitch[] = platform.config.instances.reduce((prev, curr) => prev.concat(curr.switches), [])
-    const valve: IRelaisSwitch = allSwitches.find(e => e.pinIndex === id)
-    response = reply.success(valve.active)
+    const valve = platform.stateService.findRuntimeSwitch(id)
+    response = reply.success(valve?.active ?? false)
   } catch (err) {
     // platform.logger.error({ err }, 'unknown error', undefined, performance.now() - start)
     response = reply.error('unknown server error', undefined, performance.now() - start)
@@ -71,8 +69,9 @@ async function handlePutValveActive(request: FastifyRequest<{ Params: { id: numb
   let response: FastifyReply
 
   try {
-    const findThermostatInstance = platform.config.instances.find(e => e.switches.find(x => x.pinIndex === id))
-    const valve: IRelaisSwitch = findThermostatInstance.switches.find(e => e.pinIndex === id)
+    const found = platform.stateService.findRuntimeSwitch(id)
+    const findThermostatInstance = platform.config.instances.find(e => e.switches.some(x => x.pinIndex === id))
+    if (!found || !findThermostatInstance) throw new Error('valve not found')
 
     this.getThermostat(findThermostatInstance.name ?? 'default').WaterValveOn = request.body.value
     response = reply.success()
@@ -96,9 +95,8 @@ async function handleGetValveInUse(request: FastifyRequest<{ Params: { id: numbe
   const start = performance.now()
   let response: FastifyReply
   try {
-    const allSwitches: IRelaisSwitch[] = platform.config.instances.reduce((prev, curr) => prev.concat(curr.switches), [])
-    const valve: IRelaisSwitch = allSwitches.find(e => e.pinIndex === id)
-    response = reply.success(valve.active)
+    const valve = platform.stateService.findRuntimeSwitch(id)
+    response = reply.success(valve?.active ?? false)
   } catch (err) {
     // platform.logger.error({ err }, 'unknown error', undefined, performance.now() - start)
     response = reply.error('unknown server error', undefined, performance.now() - start)

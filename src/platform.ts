@@ -1,5 +1,6 @@
 import { Logger } from './services/logging/logger'
 import { ConfigService, IConfigV3 } from './services/config'
+import { StateService } from './services/state-service'
 import { DatabaseService } from './services/database'
 import { Thermostat } from './services/thermostat'
 import { HttpListener } from './services/http-listener'
@@ -8,6 +9,7 @@ import { API } from './services/api'
 export class Platform {
   readonly logger: Logger
   readonly configService: ConfigService
+  readonly stateService: StateService
   readonly database: DatabaseService
   private readonly http: HttpListener
   private readonly api: API
@@ -15,9 +17,10 @@ export class Platform {
   private readonly _config: IConfigV3
   private stopPromise?: Promise<void>
 
-  private constructor(config: IConfigV3, configService: ConfigService, logger: Logger) {
+  private constructor(config: IConfigV3, configService: ConfigService, stateService: StateService, logger: Logger) {
     this._config = config
     this.configService = configService
+    this.stateService = stateService
     this.logger = logger
     this.database = new DatabaseService(this)
     this.http = new HttpListener(this)
@@ -31,7 +34,10 @@ export class Platform {
     logger.debug('Platform.create() -- loading configuration')
     const config = await configService.load()
     logger.info(`Platform.create() -- configuration ready (v${config.version}, ${config.instances.length} thermostat instance(s))`)
-    const platform = new Platform(config, configService, logger)
+    const stateService = new StateService(logger, config)
+    await stateService.load()
+    logger.info('Platform.create() -- runtime state ready')
+    const platform = new Platform(config, configService, stateService, logger)
 
     try {
       await platform.start()

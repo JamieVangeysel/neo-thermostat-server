@@ -19,7 +19,7 @@ The original design notes described a shared heat element and hot-water relay. T
 ## Architecture and data flow
 
 1. `src/index.ts` awaits `Platform.create()`; configuration is loaded and validated before services are constructed or listeners are opened.
-2. `ConfigService.load()` parses and validates `./config.json`. Version-2 configs are backed up and atomically migrated to v3. A missing file gets an inert v3 template with no thermostat instances; malformed/invalid files fail before services start.
+2. `ConfigService.load()` parses and validates `./config.json`. Version-2 configs are backed up and atomically migrated to v3. A missing file gets an inert v3 template with no thermostat instances; malformed/invalid files fail before services start. A separate `StateService` (`state.json`) holds the mutable runtime state and is loaded/resepeated at boot; `config.json` is never rewritten by the running thermostat (only by configuration-version migrations).
 3. Each configured thermostat's `start()` creates its relay/sensor MQTT clients and subscribes to the instance's configured `sensor` (probe reading) and `thermostatCmd` topics, and publishes the current heat-index temperature and relative humidity to the configured display topics plus a retained thermostat status/decision transcript.
 4. Temperature messages update in-memory state, append a CSV row, enter a four-hour temperature window capped at 1,024 samples, and call `evaluateChanges()`. `temperature-history.json` snapshots are persisted no more than once every 15 minutes.
 5. `evaluateChanges()` uses a fresh validated sensor sample and `HeatIndex` as the comfort/control value. Commands go to `relais.hostname/relais/<pin>` at QoS 1; incoming ON/OFF messages are the available MQTT-reported relay state. A broker PUBACK is not proof of physical relay actuation.
@@ -52,7 +52,7 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 
 ## Configuration
 
-`config.json` is ignored by Git. Do not publish it: it can contain a weather API key, sensor/device identifiers, database credentials, and home network details. Relevant version-3 fields are:
+`config.json` is ignored by Git. Do not publish it: it can contain a weather API key, sensor/device identifiers, database credentials, and home network details. At runtime the thermostat does not rewrite `config.json`; mutable state (each instance's `thermostatState` and switch `active` flags) is persisted to `state.json` (also git-ignored) by the `StateService`, and the initial per-instance values in `config.json` seed that state file on first boot. Relevant version-3 fields are:
 
 - `version`, `hostname`, and `port`
 - `weatherMapApiKey`

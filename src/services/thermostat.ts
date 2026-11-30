@@ -11,12 +11,16 @@ import type { TemperatureHistorySample } from './temperature-history'
 import { buildShadowTranscript } from './thermal-shadow'
 import { resolveHumidityPublishTopic, resolveMqttBrokerConfig, resolveSensorTopic, resolveTemperaturePublishTopic, resolveThermostatCommandTopic, resolveThermostatStatusTopic } from './mqtt-topic-compat'
 import { parseMqttCommand } from './mqtt-command'
+import type { RuntimeInstanceState } from './state-service'
 import {
   DEFAULT_SENSOR_STALE_AFTER_MS,
   hasFreshSensorSample,
   isSensorStale,
   validateSensorPayload
 } from './sensor-safety'
+
+/** Minimum interval between runtime-state file writes to the state service. */
+const STATE_PERSIST_THROTTLE_MS = 2_000
 
 export class Thermostat {
   private readonly platform: Platform
@@ -35,6 +39,7 @@ export class Thermostat {
   private lastSampledAtMs?: number
   private sensorWatchdog?: NodeJS.Timeout
   private shadowProfileRefreshTimer?: NodeJS.Timeout
+  private lastStatePersistAtMs = 0
   private shadowResponses: ThermalTransitionResponse[] = []
   private shadowResponseBufferIndex = 0
   private shadowHistorySampleCount = 0
@@ -63,18 +68,22 @@ export class Thermostat {
 
   private readonly instance_name: string
   private readonly commandTopic: string
+  /** Mutable runtime state (thermostatState + switch active) owned by StateService. */
+  private readonly runtimeState: RuntimeInstanceState
 
   constructor(platform: Platform, instance_name: string = 'default') {
     this.platform = platform
     this.instance_name = instance_name
     this.commandTopic = resolveThermostatCommandTopic(platform.config.instances.find((config) => (config.name ?? 'default') === instance_name) ?? {})
+    this.runtimeState = platform.stateService.getInstanceState(instance_name)
 
     this.platform.logger.debug(`Thermostat.constructor() -- Constructed new instance of Thermostat()`)
 
-    this.relais = new Relais(this.platform, this.instance.switches, this.instance.mqtt)
+    this.relais = new Relais(this.platform, this.runtimeState.switches, this.instance.mqtt)
 
     this.relais.on('update', (switches) => {
-      this.instance.switches = switches
+      this.runtimeState.switches = switches
+      void this.platform.stateService.save()
     })
     this.relais.on('relayCommandError', (failure: { pinIndex?: number; error: unknown }) => {
       const message = failure.error instanceof Error ? failure.error.message : String(failure.error)
@@ -608,16 +617,28 @@ export class Thermostat {
         this.platform.logger.error(`Thermostat.evaluateChanges() -- Relais communication has been unsuccessfull 5 Times! Send warning To user to power off master switch`)
       }
 
-      const writeOk = await this.platform.configService.save(this.platform.config)
-      if (writeOk) {
-        this.platform.logger.debug('Thermostat.evaluateChanges() -- successfully saved current state in config')
-      } else {
-        this.platform.logger.error('Thermostat.evaluateChanges() -- Error while trying to save current config to disk!')
-      }
+      // config.json is never rewritten by the running thermostat: mutable runtime
+      // state (thermostatState + switch active) is persisted separately via the
+      // StateService. config.json is only written by configuration-version migrations.
       if (this.state.currentHeatingCoolingState !== currentStateBeforeEvaluation) {
         this.recordShadowSample(Date.now())
       }
+      await this.persistRuntimeState()
       void this.publishShadowTranscript()
+    }
+  }
+
+  /** Persist mutable runtime state to the state file (throttled) instead of rewriting config.
+   * `config.json` is only written by configuration-version migrations, never by the thermostat. */
+  private async persistRuntimeState(): Promise<void> {
+    const now = Date.now()
+    if (now - this.lastStatePersistAtMs < STATE_PERSIST_THROTTLE_MS) return
+    this.lastStatePersistAtMs = now
+    const ok = await this.platform.stateService.save()
+    if (ok) {
+      this.platform.logger.debug('Thermostat.persistRuntimeState() -- saved runtime state')
+    } else {
+      this.platform.logger.error('Thermostat.persistRuntimeState() -- failed to save runtime state')
     }
   }
 
@@ -919,7 +940,7 @@ export class Thermostat {
   }
 
   private get state(): ThermostatState {
-    return this.instance.thermostatState
+    return this.runtimeState.thermostatState
   }
 
   // private set state(value: ThermostatState) {

@@ -60,3 +60,6 @@ config.json
 data-log.csv
 temperature-history.json
 airQualityLog.csv
+# Mutable runtime state is separate from config and must never be committed.
+state.json
+state.json.*.tmp
