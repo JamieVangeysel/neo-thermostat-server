@@ -93,10 +93,15 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
     if (instance.sensor !== undefined) {
       const sensorPrefix = `${prefix}.sensor`
       if (!isRecord(instance.sensor)) throw new Error(`Invalid config: '${sensorPrefix}' must be an object`)
-      if (typeof instance.sensor.calibrationOffsetC !== 'number' || !Number.isFinite(instance.sensor.calibrationOffsetC)) {
+      // calibrationOffsetC and maxAgeMs are optional runtime safeguards with safe
+      // defaults applied at boot (DEFAULT_SENSOR_STALE_AFTER_MS); legacy configs
+      // that omit them must still start.
+      if (instance.sensor.calibrationOffsetC !== undefined &&
+          (typeof instance.sensor.calibrationOffsetC !== 'number' || !Number.isFinite(instance.sensor.calibrationOffsetC))) {
         throw new Error(`Invalid config: '${sensorPrefix}.calibrationOffsetC' must be finite`)
       }
-      if (!Number.isInteger(instance.sensor.maxAgeMs) || instance.sensor.maxAgeMs < 1) {
+      if (instance.sensor.maxAgeMs !== undefined &&
+          (!Number.isInteger(instance.sensor.maxAgeMs) || instance.sensor.maxAgeMs < 1)) {
         throw new Error(`Invalid config: '${sensorPrefix}.maxAgeMs' must be a positive integer`)
       }
     }
