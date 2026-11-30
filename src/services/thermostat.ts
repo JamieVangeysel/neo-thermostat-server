@@ -588,7 +588,14 @@ export class Thermostat {
           return
 
         case HeatingCoolingStateEnum.AUTO:
-          // this code will be added in the future when we take into account outside weather and time of the year
+          // AUTO is a heating-only cycle until an active cooling system is installed
+          // (COOL is not yet physically wired). It must perform the same hysteresis
+          // and — above all — the same shutdown as HEAT; a no-op here leaves any
+          // already-engaged heat relay running past the target, which is the #178
+          // overheating bug. Delegate to handleHeatState, which turns heat OFF once
+          // currentTemp >= heatingMax and back ON at heatingMin.
+          this.platform.logger.debug('Thermostat.evaluateChanges() -- AUTO runs the heating-cycle logic (cooling not yet installed)')
+          await this.handleHeatState(currentTemp)
           return
       }
     } catch (err) {

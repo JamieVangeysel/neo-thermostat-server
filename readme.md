@@ -83,6 +83,20 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 
 Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. `WATER_VALVE` is deprecated and not controlled or listed by the thermostat. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.
 
+## Operating modes
+
+The mode is the `targetHeatingCoolingState`; each mode's behavior is decided in `evaluateChanges()` (`src/services/thermostat.ts`). Control always acts on the **heat index** (apparent temperature), with hysteresis thresholds derived from the target temperature:
+
+- **OFF** — All relay outputs are powered down immediately (`relais.activate(NONE)`) and remain off. No heating or cooling can run regardless of temperature.
+- **HEAT** — Runs a heating cycle on the zone's `HEAT`/`HEAT_VALVE` relays with hysteresis:
+  - While off: if `currentTemp <= heatingMin`, heating turns ON.
+  - While heating: if `currentTemp >= heatingMax`, heating turns OFF (it never runs past the target).
+  - Any active `COOL` relay is first forced off (heat/cool interlock).
+- **COOL** — Intended as the cooling interlock. **A cooling unit is not installed at this site**, and `COOL`/`COOL_VALVE`/`COOL_ELEMENT` relays have no physical equipment behind them. The branch exists but must not be relied upon until active cooling is wired; do not use COOL for a production deployment.
+- **AUTO** — Currently a **heating-only** automatic cycle (matching the installed hardware). AUTO delegates to the same `handleHeatState` hysteresis as HEAT: it turns heating ON below `heatingMin` and — critically — OFF once `currentTemp >= heatingMax`, so it cannot overheat past the target. AUTO does not engage COOL, because no cooling hardware exists. If cooling is later installed, AUTO should be re-implemented to choose HEAT vs COOL (and a deadband between `heatingMin`/`coolingMax`) instead of running heating unconditionally.
+
+Safety note: mode state and current temperature live in `thermostatState`; the control loop is inhibited whenever the sensor sample is stale (see fail-safe notes below).
+
 ## HTTP endpoints
 
 The legacy plain HTTP listener exposes per-instance routes (for example, `/<instance>/...`):
