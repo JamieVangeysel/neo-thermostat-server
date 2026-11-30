@@ -83,6 +83,37 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 
 Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. `WATER_VALVE` is deprecated and not controlled or listed by the thermostat. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.
 
+## Operating modes
+
+Each thermostat ignores the raw room probe for control and instead controls to the **apparent temperature (heat index)** computed from temperature + relative humidity (`Thermostat.HeatIndex`). The operating mode is set through `/<instance>/target-state` (REST), the `thermostatCmd` MQTT topic, or the legacy `targetHeatingCoolingState` field, and is persisted as part of the thermostat runtime state. Mode values follow the HVIP/HomeKit convention:
+
+| Value | Enum (`HeatingCoolingStateEnum`) | Meaning |
+|---|---|---|
+| `0` | `OFF` | All HVAC outputs are forced off. |
+| `1` | `HEAT` | Run a heating cycle. |
+| `2` | `COOL` | Run a cooling cycle (requires cooling hardware; **not installed**). |
+| `3` | `AUTO` | Automatic. Currently a **heating-only** cycle (see below). |
+
+### OFF (0)
+`evaluateChanges()` immediately commands every configured switch to OFF (`relais.activate(NONE)`) and records `currentHeatingCoolingState = OFF`. This is the only mode that never turns a relay on. Temperature readings and history still update; only actuation is disabled. Sensor-fault fail-safe (`deactivateForSensorFault`) additionally forces the zone's HVAC outputs off regardless of mode.
+
+### HEAT (1)
+Runs `handleHeatState()`. When `currentHeatingCoolingState` is OFF and the heat-index temperature drifts **below** `heatingMin`, it commands the heat outputs on (`relais.activate(HEAT)`) and sets `currentHeatingCoolingState = HEAT`. When already HEAT and the temperature reaches **`heatingMax`**, it commands everything off and returns to OFF. It also self-heals inconsistencies: detects heat relays that are off while it believes it is heating (re-activates them) and heat relays that are on while it believes it is off (deactivates). Any active `COOL` relay is killed first whenever pumping starts.
+
+The hysteresis band is centred on the target:
+- `heatingMin = target − 0.275 °C` (heat turns on at or below this)
+- `heatingMax = target + 0.4125 °C` (heat turns off at or above this)
+
+So in steady state the room cycles between roughly `target − 0.3 °C` and `target + 0.4 °C` rather than hunting around the setpoint.
+
+### COOL (2)
+Symmetry of the heating cycle but for cooling outputs (`relais.activate(COOL)`), using `coolingMin`/`coolingMax`. **This installation has no active cooling system**, so COOL is not exercised in practice; leaving it unconfigured means no relay is ever actuated for cooling. Do not enable a `COOL*` switch until real cooling hardware exists and its wiring is verified.
+
+### AUTO (3)
+AUTO is deliberately implemented as a **heating-only cycle** for now. There is no active cooling hardware, so AUTO must never engage cooling. Accordingly the AUTO branch does exactly what HEAT does (`handleHeatState()`), using the same `heatingMin`/`heatingMax` hysteresis described above. The intended weather/time-of-year AUTO logic is a future enhancement.
+
+> **Why AUTO used to overheat (issue #178):** previously the AUTO case in `evaluateChanges()` was an empty stub (`// this code will be added in the future…`) and returned without touching the relays. So if heat was already running — e.g. the zone was in HEAT and the mode was switched to AUTO — nothing ever evaluated the setpoint, the heat stayed on, `currentHeatingCoolingState` stayed `HEAT`, and the room kept climbing well beyond the target. This was a structural bug, not an isolated glitch. Delegating AUTO to the heating cycle fixed it: switching to AUTO now re-runs the hysteresis and turns the heat off once `heatingMax` is reached.
+
 ## HTTP endpoints
 
 The legacy plain HTTP listener exposes per-instance routes (for example, `/<instance>/...`):
