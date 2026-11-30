@@ -57,6 +57,7 @@ testem.log
 Thumbs.db
 ._.DS_Store
 config.json
+state.json
 data-log.csv
 temperature-history.json
 airQualityLog.csv

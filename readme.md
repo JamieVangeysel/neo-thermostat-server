@@ -12,17 +12,17 @@ This software can switch real heating equipment. Treat it as a prototype until t
 - `index.html` — a local, experimental CO2/air-quality chart; it requests a development endpoint.
 - `testing.csv` — sample/simulation data, not live telemetry.
 - `index.min.js` — checked-in minified bundle generated from `src/index.ts`; rebuild and review it after source changes.
-- `config.json`, `data-log*.csv`, `temperature-history.json`, and `airQualityLog.csv` — runtime/local data. These are intentionally ignored by Git and must not be committed.
+- `config.json`, `state.json`, `data-log*.csv`, `temperature-history.json`, and `airQualityLog.csv` — runtime/local data. These are intentionally ignored by Git and must not be committed.
 
 The original design notes described a shared heat element and hot-water relay. The current installation has changed: the Arduino now manages the shared heating element automatically from heat demand, and hot-water relay 4 is retired. The thermostat must not command `HEAT_ELEMENT` or `WATER_VALVE`.
 
 ## Architecture and data flow
 
-1. `src/index.ts` awaits `Platform.create()`; configuration is loaded and validated before services are constructed or listeners are opened.
-2. `ConfigService.load()` parses and validates `./config.json`. Version-2 configs are backed up and atomically migrated to v3. A missing file gets an inert v3 template with no thermostat instances; malformed/invalid files fail before services start.
+1. `src/index.ts` awaits `Platform.create()`; configuration is loaded and validated before services are constructed or listeners are opened. Runtime state is then restored from `./state.json` (the same directory as the config file) and overlaid onto the in-memory instances, so control/telemetry reads the last persisted values.
+2. `ConfigService.load()` parses and validates `./config.json`. Version-2 configs are backed up and atomically migrated to v3. A missing file gets an inert v3 template with no thermostat instances; malformed/invalid files fail before services start. The static config is loaded once at boot and is never rewritten by the thermostat (only config-version migrations write it).
 3. Each configured thermostat's `start()` creates its relay/sensor MQTT clients and subscribes to the instance's configured `sensor` (probe reading) and `thermostatCmd` topics, and publishes the current heat-index temperature and relative humidity to the configured display topics plus a retained thermostat status/decision transcript.
 4. Temperature messages update in-memory state, append a CSV row, enter a four-hour temperature window capped at 1,024 samples, and call `evaluateChanges()`. `temperature-history.json` snapshots are persisted no more than once every 15 minutes.
-5. `evaluateChanges()` uses a fresh validated sensor sample and `HeatIndex` as the comfort/control value. Commands go to `relais.hostname/relais/<pin>` at QoS 1; incoming ON/OFF messages are the available MQTT-reported relay state. A broker PUBACK is not proof of physical relay actuation.
+5. `evaluateChanges()` uses a fresh validated sensor sample and `HeatIndex` as the comfort/control value. Commands go to `relais.hostname/relais/<pin>` at QoS 1; incoming ON/OFF messages are the available MQTT-reported relay state. A broker PUBACK is not proof of physical relay actuation. On completion the current runtime state (thermostat state and each switch's `active` flag) is persisted atomically to `state.json` — not to `config.json`.
 6. `WeatherInfoService` optionally polls OpenWeatherMap every five minutes. The coordinates are currently hard-coded in `src/services/weather-info.ts`.
 7. The plain Node HTTP listener binds to the configured host/port. A separate Fastify server binds to `0.0.0.0` on `port + 1`.
 
@@ -57,7 +57,7 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
 - `version`, `hostname`, and `port`
 - `weatherMapApiKey`
 - `relais.hostname` (legacy relay command/status topic prefix) and `relais.secure`
-- `instances[]`: optional `name`, optional `sensor` (calibration/max-age), optional `comfort`, a `mqtt` block per instance, `switches[]` (kept at instance level, sibling of `mqtt`), and `thermostatState`
+- `instances[]`: optional `name`, optional `sensor` (calibration/max-age), optional `comfort`, a `mqtt` block per instance, and `switches[]` (kept at instance level, sibling of `mqtt`)
 - `mqtt` (top-level, optional): global MQTT broker default — `url`, `username`, `password`. Applies to every instance's MQTT clients unless overridden. `url` must be an `mqtt://`, `mqtts://`, `ws://`, `wss://`, `tcp://` or `tls://` URL.
 - Per-instance `mqtt` block: broker `url`/`username`/`password` override the global default when set; `topics` are the subscription/publish wiring.
 - `mqtt.topics` — the single consolidated per-instance MQTT block. Every entry is one exact topic string (never an array); `sensor` is required, the rest optional. Roles:
@@ -66,7 +66,7 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
   - `temperature` (PUBLISH): current heat-index temperature for the client display
   - `humidity` (PUBLISH): current relative humidity for the client display
   - `thermostat` (PUBLISH): retained status/decision transcript
-- `thermostatState`: current/target temperature, current/target mode, humidity, and display units
+`state.json` (in the same directory as `config.json`, also ignored by Git) holds the per-instance runtime state that the thermostat persists on each control cycle: `instances.<name>.thermostatState` (current/target temperature, current/target mode, humidity, display units) and `instances.<name>.switchActive[pinIndex]` (each switch's `active` flag). The static config no longer needs to carry `thermostatState` or per-switch `active`; a legacy config that still contains them remains valid and is used as the initial value until `state.json` exists. Keeping runtime state separate means the static config is loaded once at boot and is never rewritten by the thermostat.
 - `mqtt.topics.thermostatCmd`: exact inbound MQTT topic the thermostat subscribes to for setpoint/mode control. Commands follow this payload contract:
 
   ```json
@@ -78,7 +78,7 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. Run `
   { "targetTemperature": 19.5, "targetHeatingCoolingState": "HEAT" }
   ```
 
-  A bare payload is also accepted for convenience: `"19.5"` sets the target temperature, and `"HEAT"`/`"OFF"`/`"COOL"`/`"AUTO"` set the mode. Unknown fields, invalid JSON, out-of-range setpoints, and unrecognised modes are rejected and logged rather than applied. Commands are applied through the same setter path as the REST API, so the config is persisted, the relay state is re-evaluated, and a fresh shadow status is published afterwards. Command topics are an actuation surface: do not expose the MQTT broker to untrusted clients, and prefer a broker ACL that restricts write access to command topics.
+  A bare payload is also accepted for convenience: `"19.5"` sets the target temperature, and `"HEAT"`/`"OFF"`/`"COOL"`/`"AUTO"` set the mode. Unknown fields, invalid JSON, out-of-range setpoints, and unrecognised modes are rejected and logged rather than applied. Commands are applied through the same setter path as the REST API, so the runtime state is persisted to `state.json`, the relay state is re-evaluated, and a fresh shadow status is published afterwards. Command topics are an actuation surface: do not expose the MQTT broker to untrusted clients, and prefer a broker ACL that restricts write access to command topics.
 - `mongoDB` is optional. If omitted, Mongo persistence stays disabled and startup continues; configured Mongo connection failures are logged and treated as optional persistence failure.
 
 Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. `WATER_VALVE` is deprecated and not controlled or listed by the thermostat. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.

@@ -192,25 +192,34 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
       if (pins.has(relay.pinIndex)) throw new Error(`Invalid config: duplicate pinIndex ${relay.pinIndex} in '${prefix}'`)
       pins.add(relay.pinIndex)
       if (!knownSwitchTypes.has(relay.type)) throw new Error(`Invalid config: unsupported switch type in '${switchPath}'`)
-      if (typeof relay.active !== 'boolean') throw new Error(`Invalid config: '${switchPath}.active' must be boolean`)
-    }
-
-    const state = instance.thermostatState
-    if (!isRecord(state)) throw new Error(`Invalid config: '${prefix}.thermostatState' must be an object`)
-    for (const key of ['currentTemperature', 'currentRelativeHumidity', 'targetTemperature']) {
-      if (typeof state[key] !== 'number' || !Number.isFinite(state[key])) {
-        throw new Error(`Invalid config: '${prefix}.thermostatState.${key}' must be finite`)
+      // `active` is runtime state (persisted in state.json), not static config.
+      // Legacy configs may carry it; the default is supplied at boot by StateService.
+      if (relay.active !== undefined && typeof relay.active !== 'boolean') {
+        throw new Error(`Invalid config: '${switchPath}.active' must be boolean`)
       }
     }
-    if (state.currentRelativeHumidity < 0 || state.currentRelativeHumidity > 100) {
-      throw new Error(`Invalid config: '${prefix}.thermostatState.currentRelativeHumidity' must be 0..100`)
-    }
-    if (![0, 1, 2, 3].includes(state.currentHeatingCoolingState) ||
-        ![0, 1, 2, 3].includes(state.targetHeatingCoolingState)) {
-      throw new Error(`Invalid config: '${prefix}.thermostatState' has an invalid heating/cooling state`)
-    }
-    if (![0, 1].includes(state.temperatureDisplayUnits)) {
-      throw new Error(`Invalid config: '${prefix}.thermostatState.temperatureDisplayUnits' is invalid`)
+
+    // thermostatState is runtime state (persisted in state.json). It is optional
+    // in config; a valid legacy config may still carry it. Defaults/restored
+    // values are applied at boot by StateService.
+    if (instance.thermostatState !== undefined) {
+      const state = instance.thermostatState
+      if (!isRecord(state)) throw new Error(`Invalid config: '${prefix}.thermostatState' must be an object`)
+      for (const key of ['currentTemperature', 'currentRelativeHumidity', 'targetTemperature']) {
+        if (typeof state[key] !== 'number' || !Number.isFinite(state[key])) {
+          throw new Error(`Invalid config: '${prefix}.thermostatState.${key}' must be finite`)
+        }
+      }
+      if (state.currentRelativeHumidity < 0 || state.currentRelativeHumidity > 100) {
+        throw new Error(`Invalid config: '${prefix}.thermostatState.currentRelativeHumidity' must be 0..100`)
+      }
+      if (![0, 1, 2, 3].includes(state.currentHeatingCoolingState) ||
+          ![0, 1, 2, 3].includes(state.targetHeatingCoolingState)) {
+        throw new Error(`Invalid config: '${prefix}.thermostatState' has an invalid heating/cooling state`)
+      }
+      if (![0, 1].includes(state.temperatureDisplayUnits)) {
+        throw new Error(`Invalid config: '${prefix}.thermostatState.temperatureDisplayUnits' is invalid`)
+      }
     }
   }
 

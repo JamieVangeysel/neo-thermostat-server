@@ -599,11 +599,11 @@ export class Thermostat {
         this.platform.logger.error(`Thermostat.evaluateChanges() -- Relais communication has been unsuccessfull 5 Times! Send warning To user to power off master switch`)
       }
 
-      const writeOk = await this.platform.configService.save(this.platform.config)
+      const writeOk = await this.platform.stateService.save(this.platform.config.instances)
       if (writeOk) {
-        this.platform.logger.debug('Thermostat.evaluateChanges() -- successfully saved current state in config')
+        this.platform.logger.debug('Thermostat.evaluateChanges() -- successfully saved current runtime state')
       } else {
-        this.platform.logger.error('Thermostat.evaluateChanges() -- Error while trying to save current config to disk!')
+        this.platform.logger.error('Thermostat.evaluateChanges() -- Error while trying to save runtime state to disk!')
       }
       if (this.state.currentHeatingCoolingState !== currentStateBeforeEvaluation) {
         this.recordShadowSample(Date.now())
