@@ -33,7 +33,7 @@ test('rejects malformed payloads and out-of-range readings', () => {
   )
 })
 
-test('rejects old, future-dated, and timestamp-free retained sensor messages', () => {
+test('rejects old and future-dated sensor messages; no-timestamp payloads fall back to receiver time', () => {
   assert.ok(safety, 'sensor-safety helpers should be implemented')
   assert.equal(
     safety.validateSensorPayload(Buffer.from('{"temperature":20,"humidity":40,"sampledAt":1000}'), 20_000, 10_000, false).code,
@@ -43,9 +43,12 @@ test('rejects old, future-dated, and timestamp-free retained sensor messages', (
     safety.validateSensorPayload(Buffer.from('{"temperature":20,"humidity":40,"sampledAt":3000}'), 2000, 10_000, false).code,
     'SENSOR_INVALID'
   )
+  // Legacy hardware without a source clock: retained or not, receiver time is the
+  // age reference — fresh on arrival, stale only once the received-at age reaches
+  // maxAgeMs. (No hard fail just because the message is retained.)
   assert.equal(
-    safety.validateSensorPayload(Buffer.from('{"temperature":20,"humidity":40}'), 2000, 10_000, true).code,
-    'SENSOR_STALE'
+    safety.validateSensorPayload(Buffer.from('{"temperature":20,"humidity":40}'), 2000, 10_000, true).ok,
+    true
   )
 })
 

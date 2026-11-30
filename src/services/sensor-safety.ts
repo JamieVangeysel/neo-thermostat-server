@@ -70,10 +70,10 @@ export function validateSensorPayload(
 
   let sampledAtMs: number
   if (data.sampledAt === undefined || data.sampledAt === null || data.sampledAt === '') {
-    if (retained) {
-      return fail('SENSOR_STALE', 'Retained sensor payload has no source timestamp')
-    }
-    // Non-retained legacy payloads have no source clock; receiver time is the best available age.
+    // Legacy hardware does not stamp a source timestamp. Receiver-time is the best
+    // available age: a retained payload reads fresh on first boot, then naturally
+    // goes stale once the received-at age reaches maxAgeMs. The retain flag no
+    // longer forces a hard failure; staleness is governed solely by maxAgeMs.
     sampledAtMs = nowMs
   } else if (typeof data.sampledAt === 'string') {
     sampledAtMs = Date.parse(data.sampledAt)

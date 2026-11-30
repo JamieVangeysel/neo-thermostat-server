@@ -34,7 +34,7 @@ export class Thermostat {
   private lastTemperatureHistoryPersistAtMs = 0
   private temperatureHistoryWriteInFlight = false
   private sensorStartedAtMs?: number
-  private readonly sensorMaxAgeMs: number = DEFAULT_SENSOR_STALE_AFTER_MS
+  private readonly sensorMaxAgeMs: number
   private lastValidSensorAtMs?: number
   private lastSampledAtMs?: number
   private sensorWatchdog?: NodeJS.Timeout
@@ -76,6 +76,7 @@ export class Thermostat {
     this.instance_name = instance_name
     this.commandTopic = resolveThermostatCommandTopic(platform.config.instances.find((config) => (config.name ?? 'default') === instance_name) ?? {})
     this.runtimeState = platform.stateService.getInstanceState(instance_name)
+    this.sensorMaxAgeMs = this.instance.sensor?.maxAgeMs ?? DEFAULT_SENSOR_STALE_AFTER_MS
 
     this.platform.logger.debug(`Thermostat.constructor() -- Constructed new instance of Thermostat()`)
 
