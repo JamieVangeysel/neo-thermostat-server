@@ -25,6 +25,18 @@ export interface RuntimeStateFile {
 
 export const DEFAULT_STATE_FILE = 'state.json'
 
+/** Sensible defaults so control never reads an undefined thermostat state. */
+export function defaultThermostatState(): ThermostatState {
+  return {
+    currentTemperature: 0,
+    currentRelativeHumidity: 0,
+    targetTemperature: 20,
+    currentHeatingCoolingState: 0,
+    targetHeatingCoolingState: 0,
+    temperatureDisplayUnits: 0
+  }
+}
+
 /**
  * Owns the mutable thermostat runtime state (per-instance `thermostatState` and
  * `switches[].active`) in a file separate from `config.json`.
@@ -51,7 +63,7 @@ export class StateService {
     for (const instance of config.instances) {
       const name = instance.name ?? 'default'
       instances[name] = {
-        thermostatState: instance.thermostatState,
+        thermostatState: instance.thermostatState ?? defaultThermostatState(),
         switches: (instance.switches ?? []).map(sw => ({ pinIndex: sw.pinIndex, type: sw.type, active: sw.active ?? false }))
       }
     }
@@ -87,7 +99,7 @@ export class StateService {
 
   getInstanceState(name: string): RuntimeInstanceState {
     return this.state.instances[name] ?? (this.state.instances[name] = {
-      thermostatState: {} as ThermostatState,
+      thermostatState: defaultThermostatState(),
       switches: []
     })
   }
