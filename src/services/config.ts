@@ -26,9 +26,39 @@ export interface IConfigV3 {
   instances: IThermostatInstanceConfig[]
 }
 
+export interface ISensorConfig {
+  /** Explicit MQTT topic for this zone's room sensor (no hash-to-topic inference). */
+  topic: string
+  /** Degrees Celsius added to the raw reading before state/logging. */
+  calibrationOffsetC: number
+  /** Maximum accepted sample age in milliseconds before the reading is stale. */
+  maxAgeMs: number
+}
+
+export interface ISchedulePeriod {
+  /** 0=Sunday through 6=Saturday. */
+  daysOfWeek: number[]
+  /** Local 24-hour HH:mm start. */
+  start: string
+  targetTemperatureC: number
+}
+
+export interface IComfortConfig {
+  /** IANA timezone, e.g. Europe/Brussels. */
+  timeZone: string
+  schedule: ISchedulePeriod[]
+  occupiedTargetC: number
+  awayTargetC: number
+  humidityLowPct?: number
+  humidityHighPct?: number
+  co2AdvisoryPpm?: number
+}
+
 export interface IThermostatInstanceConfig {
   name?: string
   temperatureSensor: string
+  sensor?: ISensorConfig
+  comfort?: IComfortConfig
   mqttTopics?: IThermostatMqttTopics
   thermostatState: ThermostatState
   switches: IRelaisSwitch[]

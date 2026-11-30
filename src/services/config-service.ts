@@ -20,6 +20,24 @@ function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+const EXACT_TOPIC_HINT = /[+#]/
+
+function isValidTimeZone (timeZone: string | undefined): boolean {
+  if (typeof timeZone !== 'string' || timeZone.trim() === '') return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isValidTopic (topic: unknown): topic is string {
+  return typeof topic === 'string' && topic.length > 0 && topic.trim() === topic &&
+    !/[\u0000\r\n]/.test(topic) && !EXACT_TOPIC_HINT.test(topic)
+}
+
 export function validateConfig(value: unknown): asserts value is IConfigV3 {
   if (!isRecord(value)) throw new Error('Invalid config: expected an object')
   if (value.version !== 3) throw new Error(`Unsupported config version '${String(value.version)}'`)
@@ -34,6 +52,8 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
   if (!Array.isArray(value.instances)) throw new Error("Invalid config: 'instances' must be an array")
 
   const names = new Set<string>()
+  const sensorIds = new Set<string>()
+  const sensorTopics = new Set<string>()
   for (const [index, instance] of value.instances.entries()) {
     const prefix = `instances[${index}]`
     if (!isRecord(instance)) throw new Error(`Invalid config: '${prefix}' must be an object`)
@@ -43,6 +63,80 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
     names.add(name)
     if (typeof instance.temperatureSensor !== 'string' || instance.temperatureSensor.trim() === '') {
       throw new Error(`Invalid config: '${prefix}.temperatureSensor' is required`)
+    }
+    if (sensorIds.has(instance.temperatureSensor)) {
+      throw new Error(`Invalid config: sensor '${instance.temperatureSensor}' is assigned to more than one zone`)
+    }
+    sensorIds.add(instance.temperatureSensor)
+
+    if (instance.sensor !== undefined) {
+      const sensorPrefix = `${prefix}.sensor`
+      if (!isRecord(instance.sensor)) throw new Error(`Invalid config: '${sensorPrefix}' must be an object`)
+      if (!isValidTopic(instance.sensor.topic)) {
+        throw new Error(`Invalid config: '${sensorPrefix}.topic' must be a non-empty exact topic without wildcards`)
+      }
+      if (typeof instance.sensor.calibrationOffsetC !== 'number' || !Number.isFinite(instance.sensor.calibrationOffsetC)) {
+        throw new Error(`Invalid config: '${sensorPrefix}.calibrationOffsetC' must be finite`)
+      }
+      if (!Number.isInteger(instance.sensor.maxAgeMs) || instance.sensor.maxAgeMs < 1) {
+        throw new Error(`Invalid config: '${sensorPrefix}.maxAgeMs' must be a positive integer`)
+      }
+      if (sensorTopics.has(instance.sensor.topic)) {
+        throw new Error(`Invalid config: sensor topic '${instance.sensor.topic}' is assigned to more than one zone`)
+      }
+      sensorTopics.add(instance.sensor.topic)
+    }
+
+    if (instance.comfort !== undefined) {
+      const comfortPrefix = `${prefix}.comfort`
+      if (!isRecord(instance.comfort)) throw new Error(`Invalid config: '${comfortPrefix}' must be an object`)
+      if (!isValidTimeZone(instance.comfort.timeZone)) {
+        throw new Error(`Invalid config: '${comfortPrefix}.timeZone' must be a valid IANA timezone`)
+      }
+      if (!Array.isArray(instance.comfort.schedule)) {
+        throw new Error(`Invalid config: '${comfortPrefix}.schedule' must be an array`)
+      }
+      const seen = new Set<string>()
+      for (const [periodIndex, period] of instance.comfort.schedule.entries()) {
+        const periodPath = `${comfortPrefix}.schedule[${periodIndex}]`
+        if (!isRecord(period)) throw new Error(`Invalid config: '${periodPath}' must be an object`)
+        if (!Array.isArray(period.daysOfWeek) || period.daysOfWeek.length === 0 ||
+            period.daysOfWeek.some(day => !Number.isInteger(day) || day < 0 || day > 6)) {
+          throw new Error(`Invalid config: '${periodPath}.daysOfWeek' must contain integers 0..6`)
+        }
+        if (typeof period.start !== 'string' || !HHMM.test(period.start)) {
+          throw new Error(`Invalid config: '${periodPath}.start' must be a 24-hour HH:mm string`)
+        }
+        if (typeof period.targetTemperatureC !== 'number' || !Number.isFinite(period.targetTemperatureC) ||
+            period.targetTemperatureC < 5 || period.targetTemperatureC > 40) {
+          throw new Error(`Invalid config: '${periodPath}.targetTemperatureC' must be a finite temperature 5..40`)
+        }
+        const key = `${period.daysOfWeek.join(',')}@${period.start}`
+        if (seen.has(key)) throw new Error(`Invalid config: duplicate schedule period '${periodPath}'`)
+        seen.add(key)
+      }
+      for (const field of ['occupiedTargetC', 'awayTargetC']) {
+        const v = instance.comfort[field]
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 5 || v > 40) {
+          throw new Error(`Invalid config: '${comfortPrefix}.${field}' must be a finite temperature 5..40`)
+        }
+      }
+      if (instance.comfort.humidityLowPct !== undefined &&
+          (typeof instance.comfort.humidityLowPct !== 'number' || instance.comfort.humidityLowPct < 0 || instance.comfort.humidityLowPct > 100)) {
+        throw new Error(`Invalid config: '${comfortPrefix}.humidityLowPct' must be 0..100`)
+      }
+      if (instance.comfort.humidityHighPct !== undefined &&
+          (typeof instance.comfort.humidityHighPct !== 'number' || instance.comfort.humidityHighPct < 0 || instance.comfort.humidityHighPct > 100)) {
+        throw new Error(`Invalid config: '${comfortPrefix}.humidityHighPct' must be 0..100`)
+      }
+      if (instance.comfort.humidityLowPct !== undefined && instance.comfort.humidityHighPct !== undefined &&
+          instance.comfort.humidityHighPct <= instance.comfort.humidityLowPct) {
+        throw new Error(`Invalid config: '${comfortPrefix}.humidityHighPct' must exceed humidityLowPct`)
+      }
+      if (instance.comfort.co2AdvisoryPpm !== undefined &&
+          (!Number.isInteger(instance.comfort.co2AdvisoryPpm) || instance.comfort.co2AdvisoryPpm < 1)) {
+        throw new Error(`Invalid config: '${comfortPrefix}.co2AdvisoryPpm' must be a positive integer`)
+      }
     }
     if (instance.mqttTopics !== undefined) {
       if (!isRecord(instance.mqttTopics)) throw new Error(`Invalid config: '${prefix}.mqttTopics' must be an object`)
