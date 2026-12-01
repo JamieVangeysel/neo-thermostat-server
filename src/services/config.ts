@@ -11,7 +11,6 @@ export interface IConfig {
   relais: IRelais
   weatherMapApiKey: string
   temperatureSensor: string
-  mongoDB: IMongoDBConfig
   thermostatState: ThermostatState
 }
 
@@ -20,7 +19,6 @@ export interface IConfigV3 {
   hostname: string
   port: number
   weatherMapApiKey: string
-  mongoDB?: IMongoDBConfig
   relais: IRelaisV2
   /** Global MQTT broker default (url + credentials) for every instance. */
   mqtt?: IMqttBrokerConfig
@@ -136,11 +134,4 @@ export function isCoolType (value: SwitchTypeEnum): boolean {
 export enum SwitchStateEnum {
   ON = 'on',
   OFF = 'off'
-}
-
-interface IMongoDBConfig {
-  url: string
-  db: string
-  username: string
-  password: string
 }

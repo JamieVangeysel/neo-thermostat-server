@@ -17,7 +17,7 @@ Assumptions and constraints:
 - `src/services/relais.ts` now serializes transition publishes and awaits QoS 1 broker callbacks. This proves broker acceptance only, not physical state. MQTT-reported relay state is shown as ON/OFF/UNKNOWN; there is no device command acknowledgement.
 - `src/platform.ts` starts asynchronous initialization in the constructor and attaches an async `initialized` event handler. `EventEmitter.emit()` does not await that handler.
 - `ConfigService.initialize()` emits a config rather than returning it. A v2 config is upgraded only in memory.
-- `DatabaseService` dereferences `config.mongoDB` even though `IConfigV3.mongoDB` is optional. The default v3 config omits it.
+- MongoDB has been removed entirely (eliminating `DatabaseService` and the optional `config.mongoDB` persistence surface).
 - `src/services/http-listener.ts` is a raw HTTP server with no authorization; `src/services/api/index.ts` binds Fastify to `0.0.0.0`, sets `trustProxy` true, and registers only the incomplete valves controller.
 - `WeatherInfoService` uses fixed coordinates. The existing CO2/air-quality files are a separate, incomplete path; there is no complete CO2-to-thermostat integration.
 
@@ -51,9 +51,9 @@ Implemented in `src/services/sensor-safety.ts`, `src/services/thermostat.ts`, `s
 
 Remaining limitation: without a source timestamp, a non-retained message is aged from local receipt time; delayed-but-non-retained sensor messages cannot be recognized as old. A retained message without a source timestamp is rejected, so a fresh live sample is needed after subscription. The code cannot prove the relay physically changed state; hardware testing and independent cutoffs remain required before deployment.
 
-## Recommendation 4: deterministic startup, config validation, optional database, graceful shutdown — applied
+## Recommendation 4: deterministic startup, config validation, graceful shutdown — applied (optional database removed)
 
-Implemented in `src/services/config-service.ts`, `src/platform.ts`, `src/index.ts`, `src/services/database.ts`, `src/services/http-listener.ts`, `src/services/api/index.ts`, `src/services/thermostat.ts`, `src/services/relais.ts`, and `src/services/weather-info.ts`. The design snippets below describe the original proposal; the applied code is authoritative. No production config or live service was opened.
+Implemented in `src/services/config-service.ts`, `src/platform.ts`, `src/index.ts`, `src/services/http-listener.ts`, `src/services/api/index.ts`, `src/services/thermostat.ts`, `src/services/relais.ts`, and `src/services/weather-info.ts`. MongoDB persistence was later removed entirely (issue #199), so the `DatabaseService` / `mongoDB` design snippets below are historical. The design snippets describe the original proposal; the applied code is authoritative. No production config or live service was opened.
 
 ### Configuration service
 
@@ -82,7 +82,7 @@ export class ConfigService {
 
 Keep v2 migration pure and tested. Do not write a migrated file until validation passes; before persisting a migration, write a `config.json.bak` copy and use a temp-file-plus-rename strategy. Never replace a malformed existing file with defaults: fail closed with a useful error and preserve the original.
 
-Add explicit validation before any service/client/server is constructed. Validate version, host/port, instances non-empty, unique instance names, non-empty sensor mapping, unique switch identity, supported switch enum, finite setpoint and state enums. Validate `mongoDB` only when present and enabled. Avoid logging config objects or secrets.
+Add explicit validation before any service/client/server is constructed. Validate version, host/port, instances non-empty, unique instance names, non-empty sensor mapping, unique switch identity, supported switch enum, finite setpoint and state enums. Validate the config without a Mongo surface (MongoDB was removed). Avoid logging config objects or secrets.
 
 ### Platform lifecycle
 
@@ -125,7 +125,7 @@ export class Platform {
 }
 ```
 
-Make startup ordering explicit: validate config; initialize optional persistence; create platform/service objects; establish relay/sensor state safely; then listen for control requests. If any mandatory startup step fails, close already-started resources in reverse order and reject startup. `listen()` must reject on bind errors instead of logging and swallowing them. Add idempotent shutdown methods for HTTP, Fastify, MQTT, timers, and Mongo.
+Make startup ordering explicit: validate config; create platform/service objects; establish relay/sensor state safely; then listen for control requests. If any mandatory startup step fails, close already-started resources in reverse order and reject startup. `listen()` must reject on bind errors instead of logging and swallowing them. Add idempotent shutdown methods for HTTP, Fastify, MQTT, and timers (Mongo was removed).
 
 Remove network/timer side effects from constructors while doing this. `Thermostat` currently creates `Relais`, starts weather polling, and connects its sensor MQTT client in its constructor; `Relais` also connects in its constructor. Constructors should only store validated dependencies. Add awaited `start()` methods for `Relais`, `WeatherInfoService`, and `Thermostat`, and `stop()` methods that close clients/clear timers. This lets `Platform.start()` control order and clean up partial startup.
 
@@ -173,7 +173,7 @@ async init(): Promise<void> {
 }
 ```
 
-Change `dbName`/`dbUrl` to only access `mongoDB` after the guard. Database operations should return a clear disabled error (or a typed optional result) and always close resources in `finally`. Do not make Mongo availability mandatory for thermostat control unless the operator explicitly configures it as such.
+This optional-persistence design was removed entirely (issue #199): there is no `DatabaseService`, no `config.mongoDB`, and no forecast-history persistence. The snapshot above is historical only.
 
 ### Tests and acceptance
 

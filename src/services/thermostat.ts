@@ -121,14 +121,6 @@ export class Thermostat {
     this.weatherInfo.on('error', err => this.platform.logger.error('Weather update failed', err))
     this.weatherInfo.on('forecast', async (forecast: OpenWeatherMapResponse) => {
       this.platform.logger.debug(`Thermostat.weatherInfo.on('forecast')`, forecast.main)
-      try {
-        if (this.platform.database.enabled) {
-          await this.platform.database.insertIntoCollection('forecastHistory', { date: new Date(), forecast })
-          this.platform.logger.debug(`Thermostat.weatherInfo.on('forecast') -- persisted forecast history`)
-        }
-      } catch (err) {
-        this.platform.logger.error('Could not persist forecast', err)
-      }
       this.currentForecast = forecast
       this.platform.logger.debug('Outside heat index:', this.calculateHeatIndex(forecast.main.temp, forecast.main.humidity))
       this.platform.logger.debug('Outside wind chill factor:', this.calculateWindChillFactor(forecast.main.temp, forecast.wind.speed))
