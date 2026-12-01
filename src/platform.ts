@@ -1,7 +1,6 @@
 import { Logger } from './services/logging/logger'
 import { ConfigService, IConfigV3 } from './services/config'
 import { StateService } from './services/state-service'
-import { DatabaseService } from './services/database'
 import { Thermostat } from './services/thermostat'
 import { HttpListener } from './services/http-listener'
 import { API } from './services/api'
@@ -10,7 +9,6 @@ export class Platform {
   readonly logger: Logger
   readonly configService: ConfigService
   readonly stateService: StateService
-  readonly database: DatabaseService
   private readonly http: HttpListener
   private readonly api: API
   public readonly thermostats: Thermostat[]
@@ -22,7 +20,6 @@ export class Platform {
     this.configService = configService
     this.stateService = stateService
     this.logger = logger
-    this.database = new DatabaseService(this)
     this.http = new HttpListener(this)
     this.api = new API(this, config.port + 1)
     this.thermostats = config.instances.map(instance => new Thermostat(this, instance.name ?? 'default'))
@@ -54,8 +51,6 @@ export class Platform {
 
   private async start(): Promise<void> {
     this.logger.info('Platform.start() -- start')
-    this.logger.debug('Platform.start() -- initializing optional database persistence')
-    await this.database.init()
     this.logger.debug(`Platform.start() -- starting ${this.thermostats.length} thermostat instance(s)`)
     for (const thermostat of this.thermostats) await thermostat.start()
     this.logger.debug('Platform.start() -- starting API listener')
@@ -89,9 +84,6 @@ export class Platform {
       this.logger.debug('Platform.stop() -- stopping thermostat service')
       await stop(() => thermostat.stop())
     }
-    this.logger.debug('Platform.stop() -- closing database service')
-    await stop(() => this.database.close())
-
     if (failures.length > 0) {
       throw new Error(`Platform shutdown had ${failures.length} failure(s): ${failures.map(String).join('; ')}`)
     }

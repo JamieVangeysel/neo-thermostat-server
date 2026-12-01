@@ -4,7 +4,6 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const configModule = await import('../src/services/config-service.ts').catch(() => null)
-const databaseModule = await import('../src/services/database.ts').catch(() => null)
 const httpListenerModule = await import('../src/services/http-listener.ts').catch(() => null)
 const weatherModule = await import('../src/services/weather-info.ts').catch(() => null)
 const logger = { debug() {}, info() {}, warn() {}, error() {} }
@@ -28,16 +27,6 @@ function makeTempDir(t) {
     return dir
   })
 }
-
-test('MongoDB remains disabled when omitted from config', async () => {
-  assert.ok(databaseModule, 'database service should be importable without starting a connection')
-  const platform = { logger, config: { mongoDB: undefined } }
-  const database = new databaseModule.DatabaseService(platform)
-  await database.init()
-  assert.equal(database.enabled, false)
-  await assert.rejects(database.insertIntoCollection('anything', {}), /not configured|not enabled/i)
-  await database.close()
-})
 
 test('HTTP listener starts asynchronously and closes idempotently', async () => {
   assert.ok(httpListenerModule, 'HTTP listener should be importable without Platform runtime imports')

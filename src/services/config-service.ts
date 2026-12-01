@@ -227,16 +227,6 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
       }
     }
   }
-
-  if (value.mongoDB !== undefined) {
-    if (!isRecord(value.mongoDB)) throw new Error("Invalid config: 'mongoDB' must be an object when present")
-    for (const key of ['url', 'db', 'username', 'password']) {
-      if (typeof value.mongoDB[key] !== 'string') throw new Error(`Invalid config: 'mongoDB.${key}' must be a string`)
-    }
-    if (value.mongoDB.url.trim() && !value.mongoDB.db.trim()) {
-      throw new Error("Invalid config: 'mongoDB.db' is required when mongoDB.url is configured")
-    }
-  }
 }
 
 export class ConfigService {
@@ -398,7 +388,6 @@ export class ConfigService {
       hostname: config.hostname,
       port: config.port,
       weatherMapApiKey: config.weatherMapApiKey,
-      ...(config.mongoDB ? { mongoDB: config.mongoDB } : {}),
       relais: {
         hostname: config.relais.hostname,
         secure: config.relais.secure

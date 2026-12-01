@@ -33,7 +33,7 @@ The MQTT broker address and credentials are configured via the top-level `mqtt` 
 - Node.js and npm (Node 22 is required by the built-in test command; package metadata declares TypeScript 4.9 and Fastify 5).
 - An MQTT broker on the same host, listening on port 1883, with topics/payloads matching the code and firmware.
 - A local `config.json` with valid sensor IDs, switch assignments, target state, and relay topic prefix. Keep credentials and device identifiers out of Git.
-- Optional: OpenWeatherMap key and MongoDB settings, subject to the limitations below.
+- Optional: OpenWeatherMap key, subject to the limitations below.
 
 Install dependencies and build the service bundle:
 
@@ -79,7 +79,7 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. The s
   ```
 
   A bare payload is also accepted for convenience: `"19.5"` sets the target temperature, and `"HEAT"`/`"OFF"`/`"COOL"`/`"AUTO"` set the mode. Unknown fields, invalid JSON, out-of-range setpoints, and unrecognised modes are rejected and logged rather than applied. Commands are applied through the same setter path as the REST API, so the config is persisted, the relay state is re-evaluated, and a fresh shadow status is published afterwards. Command topics are an actuation surface: do not expose the MQTT broker to untrusted clients, and prefer a broker ACL that restricts write access to command topics.
-- `mongoDB` is optional. If omitted, Mongo persistence stays disabled and startup continues; configured Mongo connection failures are logged and treated as optional persistence failure.
+- MongoDB persistence has been removed entirely (see the removal issue); the OpenWeatherMap key remains optional.
 
 Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. `WATER_VALVE` is deprecated and not controlled or listed by the thermostat. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.
 
