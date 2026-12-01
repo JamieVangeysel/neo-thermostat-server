@@ -86,6 +86,45 @@ test('StateService writes a state file when none exists yet', async t => {
   assert.ok(JSON.parse(await readFile(filePath, 'utf8')).instances.living)
 })
 
+test('load() backs up and re-seeds an invalid state.json instead of trusting it (issue #187)', async t => {
+  assert.ok(stateService, 'state service should be importable')
+  const dir = await makeTempDir(t)
+  const filePath = path.join(dir, 'state.json')
+  const config = v3Config({ instances: [instance()] })
+
+  // Seed a tampered state file: targetTemperature far out of the config-valid range.
+  const tampered = {
+    version: 3,
+    instances: {
+      living: {
+        thermostatState: {
+          currentTemperature: 20,
+          currentRelativeHumidity: 45,
+          targetTemperature: 9999,
+          currentHeatingCoolingState: 0,
+          targetHeatingCoolingState: 99,
+          temperatureDisplayUnits: 0
+        },
+        switches: [{ pinIndex: 1, type: 'HEAT_VALVE', active: false }]
+      }
+    }
+  }
+  await writeFile(filePath, JSON.stringify(tampered))
+
+  const service = new stateService.StateService({}, config, filePath)
+  const loaded = await service.load()
+
+  // Invalid values must NOT survive: runtime state is re-seeded from config defaults.
+  assert.equal(loaded.instances.living.thermostatState.targetTemperature, 20)
+  assert.equal(loaded.instances.living.thermostatState.targetHeatingCoolingState, 1)
+
+  // The bad file is preserved for inspection as a .bak, not overwritten blind.
+  const files = await readdir(dir)
+  assert.ok(files.some(f => f.endsWith('.bak')), `expected a .bak backup, got ${files.join(', ')}`)
+  const backup = files.find(f => f.endsWith('.bak'))
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, backup), 'utf8')), tampered)
+})
+
 test('allRuntimeSwitches and findRuntimeSwitch aggregate across instances', async t => {
   assert.ok(stateService, 'state service should be importable')
   const dir = await makeTempDir(t)

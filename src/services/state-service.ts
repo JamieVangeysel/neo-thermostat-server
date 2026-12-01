@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { IConfigV3, SwitchTypeEnum } from './config'
 import type { ThermostatState } from './thermostat'
 import type { ConfigLogger } from './config-service'
+import { validateThermostatState } from './state-validation.ts'
 
 /** Per-switch runtime state (the mutable `active` flag lives here, not in config). */
 export interface RuntimeSwitchState {
@@ -49,10 +50,12 @@ export function defaultThermostatState(): ThermostatState {
 export class StateService {
   private readonly filePath: string
   private readonly logger: ConfigLogger
+  private readonly config: IConfigV3
   private state: RuntimeStateFile
 
   constructor(logger: ConfigLogger, config: IConfigV3, filePath: string = DEFAULT_STATE_FILE) {
     this.logger = logger
+    this.config = config
     this.filePath = filePath
     this.state = this.seedFromConfig(config)
   }
@@ -70,12 +73,25 @@ export class StateService {
     return { version: 3, instances }
   }
 
+  /**
+   * Validate every thermostatState carried by the incoming file before merging.
+   * Reuses the exact checks applied to config.json (issue #187) so a corrupt or
+   * tampered state file cannot boot the system into a state the config
+   * validator would have rejected.
+   */
+  private validateFileState(fileState: Partial<RuntimeStateFile>): void {
+    for (const [name, instance] of Object.entries(fileState.instances ?? {})) {
+      validateThermostatState(instance?.thermostatState, `state.json 'instances.${name}.thermostatState`)
+    }
+  }
+
   async load(): Promise<RuntimeStateFile> {
     try {
       const raw = await fs.readFile(this.filePath, 'utf8')
       const parsed = JSON.parse(raw)
       if (!parsed || typeof parsed !== 'object') throw new Error('state.json must contain an object')
       const fileState = parsed as Partial<RuntimeStateFile>
+      this.validateFileState(fileState)
       this.state = {
         ...fileState,
         version: 3,
@@ -90,11 +106,25 @@ export class StateService {
         this.logger.info?.('StateService.load() -- no state file yet; seeding default runtime state from config')
         await this.save()
       } else {
-        this.logger.warn?.('StateService.load() -- could not load runtime state; falling back to config-seeded defaults', String(err))
+        this.logger.warn?.('StateService.load() -- could not load/validate runtime state; backing up the bad file and re-seeding from config defaults', String(err))
+        // Preserve the bad file for inspection, then rebuild from config defaults.
+        await this.backupBadFile()
+        this.state = this.seedFromConfig(this.config)
         await this.save()
       }
     }
     return this.state
+  }
+
+  /** Copy a corrupt/invalid state file aside so it can be inspected, never overwritten blind. */
+  private async backupBadFile(): Promise<void> {
+    try {
+      const backupPath = `${this.filePath}.${Date.now()}.${randomUUID()}.bak`
+      await fs.copyFile(this.filePath, backupPath)
+      this.logger.info?.(`StateService.backupBadFile() -- preserved replaced state file as '${backupPath}'`)
+    } catch (error) {
+      this.logger.warn?.('StateService.backupBadFile() -- could not back up the bad state file', String(error))
+    }
   }
 
   getInstanceState(name: string): RuntimeInstanceState {
