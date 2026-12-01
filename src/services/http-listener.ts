@@ -2,6 +2,25 @@ import * as http from 'node:http'
 import type { Platform } from '../platform'
 import type { Thermostat } from './thermostat'
 
+/**
+ * F5 DoS hardening (issue #190):
+ * - `MAX_BODY_BYTES` caps the accumulated POST body; over that the request is
+ *   rejected with 413 and the socket destroyed instead of buffering unbounded.
+ * - The per-IP rate limiter is intentionally MEASUREMENT-ONLY: it logs a
+ *   warning when an IP exceeds `RATE_LIMIT_WINDOW_REQUESTS` in a sliding
+ *   window so the adequate production limit can be determined from real
+ *   traffic rather than guessed (issue #190, Jamie's directive). It does not
+ *   block yet.
+ * - `IDLE_TIMEOUT_MS` / `REQUEST_TIMEOUT_MS` bound idle and slow connections.
+ * - No authentication is added: the listener integrates with Jamie's custom
+ *   homebridge plugin for thermostat-in-homekit (issue #190 comment).
+ */
+const MAX_BODY_BYTES = 1024 * 1024 // 1 MB
+const RATE_LIMIT_WINDOW_MS = 60_000
+const RATE_LIMIT_WINDOW_REQUESTS = 30
+const IDLE_TIMEOUT_MS = 30_000
+const REQUEST_TIMEOUT_MS = 30_000
+
 const okResponse: any = {
   success: true
 }
@@ -12,9 +31,49 @@ const valueResponse = (value: any): any => {
   }
 }
 
+/** Sliding-window per-IP request counter for rate-limit measurement. */
+class RateLimiter {
+  private readonly hits = new Map<string, { count: number; windowStart: number }>()
+
+  /** Increment the counter for an IP; returns how many requests it has made in the current window. */
+  hit(ip: string, now: number = Date.now()): number {
+    const bucket = this.hits.get(ip)
+    if (!bucket || now - bucket.windowStart >= RATE_LIMIT_WINDOW_MS) {
+      this.hits.set(ip, { count: 1, windowStart: now })
+      return 1
+    }
+    bucket.count += 1
+    return bucket.count
+  }
+}
+
+/** Reads a request body up to a size cap. Resolves null when the cap is exceeded. */
+function readBodyWithCap(req: http.IncomingMessage, capBytes: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    let body = ''
+    let exceeded = false
+    req.setEncoding('utf8')
+    req.on('data', (chunk: string) => {
+      if (exceeded) return
+      body += chunk
+      if (Buffer.byteLength(body, 'utf8') > capBytes) {
+        exceeded = true
+        resolve(null)
+      }
+    })
+    req.on('end', () => {
+      if (!exceeded) resolve(body)
+    })
+    req.on('error', () => {
+      resolve(null)
+    })
+  })
+}
+
 export class HttpListener {
   private readonly platform: Platform
   private server?: http.Server
+  private readonly rateLimiter = new RateLimiter()
 
   constructor(platform: Platform) {
     this.platform = platform
@@ -25,9 +84,17 @@ export class HttpListener {
     this.platform.logger.debug(`HttpListener.configure() -- start`)
 
     const server = http.createServer((req: any, res: any): void => {
-      let body = ''
+      const ip = req.socket.remoteAddress ?? 'unknown'
 
-      const regex = new RegExp('(?<instance>\/[a-zA-Z0-9-_]+)(?<url>\/.+)?').exec(req.url)
+      // Rate-limit measurement (log-only). Repeated POSTs each trigger
+      // evaluateChanges(); we log the burst so the adequate production limit
+      // can be set from real data rather than guessed.
+      const windowCount = this.rateLimiter.hit(ip)
+      if (windowCount === RATE_LIMIT_WINDOW_REQUESTS + 1 || windowCount % (RATE_LIMIT_WINDOW_REQUESTS * 10) === 0) {
+        this.platform.logger.warn(`HttpListener.req() -- rate limit threshold crossed by ${ip} (${windowCount} requests in the last ${RATE_LIMIT_WINDOW_MS / 1000}s). This is a measurement log, not a block: review real traffic to set the enforcement limit (issue #190).`)
+      }
+
+      const regex = new RegExp('(?<instance>\\/[a-zA-Z0-9-_]+)(?<url>\\/.+)?').exec(req.url)
       const instance = regex?.groups?.instance
       const url = regex?.groups?.url ?? '/'
       this.platform.logger.debug(`HttpListener.req() -- `, instance?.substring(1), url)
@@ -87,28 +154,9 @@ export class HttpListener {
         case '/target-temperature|POST':
           this.platform.logger.debug(`HttpListener.post() -- received request POST '/target-temperature', setting target temperature.`)
 
-          body = ''
-          req.on('data', (chunk: any) => {
-            body += chunk.toString()
-          })
-
-          req.on('end', () => {
-            try {
-              const {
-                value
-              } = JSON.parse(body)
-              this.getThermostat(instance).TargetTemperature = value
-              this.platform.logger.debug('Set target temperature to: ' + value)
-              res.writeHead(200, {
-                'Content-Type': 'application/json'
-              })
-              res.end(JSON.stringify(okResponse))
-            } catch (err) {
-              res.writeHead(500, {
-                'Content-Type': 'application/json'
-              })
-              res.end(JSON.stringify(err))
-            }
+          this.applyBodyCappedPost(req, res, (value) => {
+            this.getThermostat(instance).TargetTemperature = value
+            this.platform.logger.debug('Set target temperature to: ' + value)
           })
           break
 
@@ -131,28 +179,9 @@ export class HttpListener {
         case '/target-state|POST':
           this.platform.logger.debug(`HttpListener.post() -- received request POST '/target-state', setting target state.`)
 
-          body = ''
-          req.on('data', (chunk: any) => {
-            body += chunk.toString()
-          })
-
-          req.on('end', () => {
-            try {
-              const {
-                value
-              } = JSON.parse(body)
-              this.getThermostat(instance).TargetHeatingCoolingState = value
-              this.platform.logger.debug('Set target state to: ' + value)
-              res.writeHead(200, {
-                'Content-Type': 'application/json'
-              })
-              res.end(JSON.stringify(okResponse))
-            } catch (err) {
-              res.writeHead(500, {
-                'Content-Type': 'application/json'
-              })
-              res.end(JSON.stringify(err))
-            }
+          this.applyBodyCappedPost(req, res, (value) => {
+            this.getThermostat(instance).TargetHeatingCoolingState = value
+            this.platform.logger.debug('Set target state to: ' + value)
           })
           break
 
@@ -220,6 +249,15 @@ export class HttpListener {
       }
     })
 
+    // F5 hardening: bound idle and slow connections so a stalled client cannot
+    // hold the socket open indefinitely.
+    server.requestTimeout = REQUEST_TIMEOUT_MS
+    server.keepAliveTimeout = IDLE_TIMEOUT_MS
+    server.timeout = IDLE_TIMEOUT_MS
+    server.on('connection', (socket: any) => {
+      if (socket.setTimeout) socket.setTimeout(IDLE_TIMEOUT_MS, () => socket.destroy())
+    })
+
     this.server = server
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => {
@@ -240,6 +278,35 @@ export class HttpListener {
     this.platform.logger.info(`HttpListener.listen() -- server listening on ${hostname}:${port}`)
 
     this.platform.logger.debug(`HttpListener.configure() -- end`)
+  }
+
+  /** Handle a POST by reading a size-capped body, then applying a validated value. */
+  private applyBodyCappedPost(req: any, res: any, onValue: (value: any) => void): void {
+    void readBodyWithCap(req, MAX_BODY_BYTES).then((body) => {
+      if (body === null) {
+        // Cap exceeded: reject with 413 and destroy the socket rather than
+        // buffering an unbounded body.
+        res.writeHead(413, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Request body exceeds the 1 MB limit' }))
+        if (req.socket.destroy) req.socket.destroy()
+        return
+      }
+      try {
+        const {
+          value
+        } = JSON.parse(body)
+        onValue(value)
+        res.writeHead(200, {
+          'Content-Type': 'application/json'
+        })
+        res.end(JSON.stringify(okResponse))
+      } catch (err) {
+        res.writeHead(500, {
+          'Content-Type': 'application/json'
+        })
+        res.end(JSON.stringify(err))
+      }
+    })
   }
 
   async close(): Promise<void> {
