@@ -1,6 +1,11 @@
 import { EventEmitter } from 'events'
 import type { Platform } from '../platform'
 
+/** Narrow a JSON payload to a record (used to reject non-forecast error bodies, issue #189). */
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export class WeatherInfoService extends EventEmitter {
   private readonly platform: Platform
   private interval?: NodeJS.Timeout
@@ -39,6 +44,14 @@ export class WeatherInfoService extends EventEmitter {
     this.platform.logger.debug(`WeatherInfoService.update() -- start`)
     try {
       const forecast = await this.getForecastL(50.89323461766859, 5.31859673594343) // 50.89323461766859, 5.31859673594343
+      // F3 (issue #189): reject a payload that is not the expected forecast shape
+      // instead of emitting it; an error object would otherwise flow into the
+      // forecast handler and crash the process. Also keeps it out of data logs,
+      // the shadow transcript and forecast history.
+      if (!isRecord(forecast) || !isRecord(forecast.main) || typeof forecast.main.temp !== 'number') {
+        this.platform.logger.warn('WeatherInfoService.update() -- forecast payload missing main.temp; skipping update')
+        return
+      }
       this.emit('forecast', forecast)
     } catch (err) {
       this.emit('error', err)
@@ -57,9 +70,16 @@ export class WeatherInfoService extends EventEmitter {
    */
   async getForecastL(lat: number, lon: number): Promise<OpenWeatherMapResponse> {
     this.platform.logger.debug(`WeatherInfoService.getForecast() -- start`, lat, lon)
-    const resp = await fetch(`https://api.openweathermap.org/data/2.5/weather?APPID=${this.platform.config.weatherMapApiKey}&units=metric&lat=${lat}&lon=${lon}`).then(r => r.json())
+    // F3 (issue #189): OpenWeatherMap returns a JSON error body for non-2xx
+    // responses too (e.g. cod:401/429). Only parse and return 2xx; anything
+    // else throws, which the calling update() handles as an 'error' event.
+    const resp = await fetch(`https://api.openweathermap.org/data/2.5/weather?APPID=${this.platform.config.weatherMapApiKey}&units=metric&lat=${lat}&lon=${lon}`)
+    if (!resp.ok) {
+      throw new Error(`OpenWeatherMap request failed with status ${resp.status} ${resp.statusText}`)
+    }
+    const forecast = (await resp.json()) as OpenWeatherMapResponse
     this.platform.logger.debug(`WeatherInfoService.getForecast() -- end`)
-    return await resp
+    return forecast
   }
 
   /**
