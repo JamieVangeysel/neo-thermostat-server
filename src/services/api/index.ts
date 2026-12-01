@@ -1,12 +1,14 @@
-import { Platform } from '../../platform'
-import { fastify, FastifyInstance } from 'fastify'
-import valvesController from './controllers/valvesController'
+import type { Platform } from '../../platform'
+import { fastify } from 'fastify'
+import type { FastifyInstance } from 'fastify'
+import cors from '@fastify/cors'
+import valvesController from './controllers/valvesController.ts'
 
 
 // local plugins
-import { generate_request_id } from './plugins/request-id'
-import { Http2SecureServer, Http2ServerRequest, Http2ServerResponse } from 'http2'
-import { Thermostat } from '../thermostat'
+import { generate_request_id } from './plugins/request-id.ts'
+import replyDecorator from './plugins/reply-decorator.ts'
+import type { Http2SecureServer, Http2ServerRequest, Http2ServerResponse } from 'http2'
 
 let fastifyConfig = {
   logger: process.env.NODE_ENV !== 'production'
@@ -47,7 +49,7 @@ export class API {
     }
 
     this.server = fastify(config)
-    this.server.register(require('@fastify/cors'), {
+    this.server.register(cors, {
       credentials: true,
       methods: [
         'GET',
@@ -69,6 +71,22 @@ export class API {
       getter: () => {
         return this.platform
       }
+    })
+
+    // F6 (issue #191): the reply-decorator plugin was previously never
+    // registered, so `reply.success/error/fail` were undefined and every valve
+    // handler threw `e.error is not a function` -> Fastify default 500 leaking
+    // minified internals. Register it before the controller, then override the
+    // error handler so a failure returns a fixed JSON envelope instead.
+    this.server.register(replyDecorator)
+    this.server.setErrorHandler((error: any, request: any, reply: any) => {
+      this.platform.logger.error('API.setErrorHandler() -- unhandled error', error)
+      const statusCode = error?.statusCode ?? 500
+      reply.code(statusCode).send({
+        status: 'error',
+        code: statusCode,
+        message: 'Internal server error'
+      })
     })
 
     this.server.register(valvesController, { prefix: `/${routePrefix}/valves` })

@@ -1,6 +1,6 @@
 import { hostname } from 'os'
 import fastifyPlugin from 'fastify-plugin'
-import { FastifyReply, FastifyRequest, FastifyInstance } from 'fastify'
+import type { FastifyReply, FastifyRequest, FastifyInstance } from 'fastify'
 
 const maxRequestId = 3656158440062975n
 let requestId = 0

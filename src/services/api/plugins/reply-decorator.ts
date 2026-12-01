@@ -1,4 +1,4 @@
-import { FastifyReply } from 'fastify'
+import type { FastifyReply } from 'fastify'
 import fastifyPlugin from 'fastify-plugin'
 
 export default fastifyPlugin(replyDecorators)
