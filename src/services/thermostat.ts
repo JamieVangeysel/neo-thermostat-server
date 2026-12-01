@@ -120,11 +120,18 @@ export class Thermostat {
     this.weatherInfo = new WeatherInfoService(this.platform)
     this.weatherInfo.on('error', err => this.platform.logger.error('Weather update failed', err))
     this.weatherInfo.on('forecast', async (forecast: OpenWeatherMapResponse) => {
-      this.platform.logger.debug(`Thermostat.weatherInfo.on('forecast')`, forecast.main)
-      this.currentForecast = forecast
-      this.platform.logger.debug('Outside heat index:', this.calculateHeatIndex(forecast.main.temp, forecast.main.humidity))
-      this.platform.logger.debug('Outside wind chill factor:', this.calculateWindChillFactor(forecast.main.temp, forecast.wind.speed))
-      void this.publishShadowTranscript(true)
+      // F3 (issue #189): second line of defence — never let a malformed
+      // forecast payload reject this async listener (an unhandled rejection
+      // would crash the process). Log and skip instead.
+      try {
+        this.platform.logger.debug(`Thermostat.weatherInfo.on('forecast')`, forecast.main)
+        this.currentForecast = forecast
+        this.platform.logger.debug('Outside heat index:', this.calculateHeatIndex(forecast.main.temp, forecast.main.humidity))
+        this.platform.logger.debug('Outside wind chill factor:', this.calculateWindChillFactor(forecast.main.temp, forecast.wind.speed))
+        void this.publishShadowTranscript(true)
+      } catch (error) {
+        this.platform.logger.error('Thermostat forecast handler failed; skipping this forecast update', error)
+      }
     })
 
     await this.relais.start()
