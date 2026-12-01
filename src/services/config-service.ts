@@ -13,7 +13,7 @@ export interface ConfigLogger {
 }
 
 const knownSwitchTypes = new Set<string>([
-  'HEAT', 'HEAT_VALVE', 'HEAT_ELEMENT', 'WATER_VALVE',
+  'HEAT', 'HEAT_VALVE', 'HEAT_ELEMENT',
   'COOL', 'COOL_ELEMENT', 'COOL_VALVE', 'VENT', 'NONE'
 ])
 

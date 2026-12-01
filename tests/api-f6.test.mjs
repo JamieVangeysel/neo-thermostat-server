@@ -73,7 +73,7 @@ test('GET /test/valves/:id/in-use returns the valve state', async () => {
 })
 
 // F6: the invalid `WaterValveOn` mutation was removed (water valve control is
-// retired). PUT /valves/:id/active is no longer registered, so a request gets
+// retired). PUT /valves/:id/active is not registered, so a request gets
 // a clean 404 route response rather than the old silent no-op / 500.
 test('PUT /test/valves/:id/active is not registered (gated)', async () => {
   const api = makeApi()

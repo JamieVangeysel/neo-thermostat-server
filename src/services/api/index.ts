@@ -76,7 +76,7 @@ export class API {
     // F6 (issue #191): the reply-decorator plugin was previously never
     // registered, so `reply.success/error/fail` were undefined and every valve
     // handler threw `e.error is not a function` -> Fastify default 500 leaking
-    // minified internals. Register it before the controller, then override the
+    // minified internals. Register it before the controller, and override the
     // error handler so a failure returns a fixed JSON envelope instead.
     this.server.register(replyDecorator)
     this.server.setErrorHandler((error: any, request: any, reply: any) => {

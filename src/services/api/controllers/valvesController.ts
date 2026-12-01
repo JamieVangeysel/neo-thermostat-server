@@ -4,13 +4,10 @@ import type { Platform } from '../../../platform'
 export default async function valvesController(fastify: any) {
   fastify.get('', handleGetValves)
   fastify.get('/:id/active', handleGetValveActive)
-  // F6 (issue #191): PUT /valves/:id/active is intentionally not registered.
-  // The previous handler did `this.getThermostat(...).WaterValveOn = ...`, which
-  // dereferenced a non-existent property on a non-existent `this` (getThermostat
-  // was a module-level function, not a Fastify decoration), so it was a silent
-  // no-op. WATER_VALVE relay control has been retired (config.ts marks it
-  // deprecated) and the dashboard work will rebuild this surface; the mutation
-  // is gated until it is actually exercised. Read-only GET routes remain live.
+  // Water-valve control (the legacy `WaterValveOn` PUT that called a non-existent
+  // `this.getThermostat(...)` decoration) has been dropped entirely; the relay
+  // never existed on Thermostat and the type is gone from config.ts. Read-only
+  // GET routes remain live.
   fastify.get('/:id/in-use', handleGetValveInUse)
 }
 
