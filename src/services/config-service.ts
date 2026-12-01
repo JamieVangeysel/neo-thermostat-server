@@ -3,6 +3,7 @@ import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import type { IConfig, IConfigV3, IThermostatInstanceConfig } from './config'
+import { validateThermostatState } from './state-validation.ts'
 
 export interface ConfigLogger {
   debug?: (...args: any[]) => void
@@ -206,24 +207,13 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
 
     // thermostatState is runtime state (persisted in state.json). It is optional
     // in config; a valid legacy config may still carry it. Defaults are applied
-    // at boot by the StateService.
+    // at boot by the StateService. The same validator is reused when loading
+    // state.json (issue #187).
     if (instance.thermostatState !== undefined) {
-      const state = instance.thermostatState
-      if (!isRecord(state)) throw new Error(`Invalid config: '${prefix}.thermostatState' must be an object`)
-      for (const key of ['currentTemperature', 'currentRelativeHumidity', 'targetTemperature']) {
-        if (typeof state[key] !== 'number' || !Number.isFinite(state[key])) {
-          throw new Error(`Invalid config: '${prefix}.thermostatState.${key}' must be finite`)
-        }
-      }
-      if (state.currentRelativeHumidity < 0 || state.currentRelativeHumidity > 100) {
-        throw new Error(`Invalid config: '${prefix}.thermostatState.currentRelativeHumidity' must be 0..100`)
-      }
-      if (![0, 1, 2, 3].includes(state.currentHeatingCoolingState) ||
-          ![0, 1, 2, 3].includes(state.targetHeatingCoolingState)) {
-        throw new Error(`Invalid config: '${prefix}.thermostatState' has an invalid heating/cooling state`)
-      }
-      if (![0, 1].includes(state.temperatureDisplayUnits)) {
-        throw new Error(`Invalid config: '${prefix}.thermostatState.temperatureDisplayUnits' is invalid`)
+      try {
+        validateThermostatState(instance.thermostatState, `config '${prefix}.thermostatState`)
+      } catch (error) {
+        throw new Error(`Invalid config: ${(error as Error).message.replace(/^Invalid /, '')}`)
       }
     }
   }
