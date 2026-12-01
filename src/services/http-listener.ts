@@ -176,14 +176,20 @@ export class HttpListener {
           break
         }
 
-        case '/target-temperature|POST':
+        case '/target-temperature|POST': {
           this.platform.logger.debug(`HttpListener.post() -- received request POST '/target-temperature', setting target temperature.`)
-
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           this.applyBodyCappedPost(req, res, (value) => {
-            this.getThermostat(instance).TargetTemperature = value
+            thermostat.TargetTemperature = value
             this.platform.logger.debug('Set target temperature to: ' + value)
           })
           break
+        }
 
         case '/current-state|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/current-state', returning current state.`)
@@ -215,14 +221,20 @@ export class HttpListener {
           break
         }
 
-        case '/target-state|POST':
+        case '/target-state|POST': {
           this.platform.logger.debug(`HttpListener.post() -- received request POST '/target-state', setting target state.`)
-
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           this.applyBodyCappedPost(req, res, (value) => {
-            this.getThermostat(instance).TargetHeatingCoolingState = value
+            thermostat.TargetHeatingCoolingState = value
             this.platform.logger.debug('Set target state to: ' + value)
           })
           break
+        }
 
         // case '/heating-valve/active|GET':
         //   // return on state for outlet (relais with switch type HEAT_VALVE)
