@@ -1,8 +1,6 @@
 import type { Platform } from '../platform'
 import type { IConfigV3 } from './config'
-import * as mongodb from 'mongodb'
-
-const MongoClient: any = (mongodb as any).MongoClient ?? (mongodb as any).default.MongoClient
+import { MongoClient } from 'mongodb'
 
 function errorSummary(error: unknown): { name: string; code?: string | number } {
   const value = error as { name?: string; code?: string | number }
@@ -28,7 +26,7 @@ export class DatabaseService {
       return
     }
 
-    let client: any
+    let client: MongoClient | undefined
     try {
       client = await this.openClient()
       await client.db(this.dbName).command({ ping: 1 })
@@ -103,7 +101,7 @@ export class DatabaseService {
       this.platform.logger.warn(`${operationName} -- persistence is disabled`)
       throw new Error('DatabaseService is not enabled')
     }
-    let client: any
+    let client: MongoClient | undefined
     try {
       this.platform.logger.debug(`${operationName} -- connecting`)
       client = await this.openClient()
@@ -125,24 +123,17 @@ export class DatabaseService {
     }
   }
 
-  private openClient(): Promise<any> {
-    return new Promise((resolve, reject) => {
-      MongoClient.connect(this.url, {
-        useUnifiedTopology: true,
-        useNewUrlParser: true,
-        serverSelectionTimeoutMS: 5000,
-        connectTimeoutMS: 5000
-      }, (error: Error | null, client: any) => {
-        if (error) reject(error)
-        else resolve(client)
-      })
+  private async openClient(): Promise<MongoClient> {
+    const client = new MongoClient(this.url, {
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000
     })
+    await client.connect()
+    return client
   }
 
-  private closeClient(client: any): Promise<void> {
-    return new Promise((resolve, reject) => {
-      client.close(false, (error?: Error) => error ? reject(error) : resolve())
-    })
+  private async closeClient(client: MongoClient): Promise<void> {
+    await client.close()
   }
 
   private get dbName(): string {
