@@ -9,6 +9,13 @@ Scope: trusted LAN, single-user home-automation thermostat, no public exposure i
 
 The larger hygiene issues are **four unused runtime dependencies** (`express`, `pino`, `@logtail/pino`, `cross-fetch`), an **EOL MongoDB driver**, and an **old but still vulnerable `mqtt`** (upgrade past 5.15.2).
 
+### Re-check — 2026-12-02 (`master` @ `d243b2b`)
+
+- ✅ `mqtt` bumped to `^5.16.0` (merged PR #196) — all five MQTT.js advisories closed.
+- ✅ `mongodb` removed from the tree entirely (code + dependency, merged PR #200) — the EOL 3.x driver and its SRV CVE are gone.
+- ❌ Still present: unused runtime deps `express`, `pino`, `@logtail/pino`, `cross-fetch` (tracked by issue #193).
+- Recommendation 3 (MongoDB) is now moot; recommendations 1 and 5 are done; recommendation 2 remains open.
+
 ## Audit results
 
 - `npm audit --omit=dev` → **0 vulnerabilities**

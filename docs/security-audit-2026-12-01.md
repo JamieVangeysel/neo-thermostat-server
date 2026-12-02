@@ -23,6 +23,29 @@ The app is well-built in the places that protect the **physical plant**: the MQT
 
 A malicious (or simply clumsy) client on the LAN can today: crash the whole server with one GET request (F2), force the heater to run unstoppably by posting `9999` as target temperature (F1), and leave that unsafe setpoint **persisted across restarts** via a tampered `state.json` (F4).
 
+> **2026-12-02:** most of this was fixed while this PR waited for review — see the re-check below. Residual: **F1 POST validation (#185)**, F8 unused deps (#193), F10 hygiene (#194).
+
+---
+
+## Re-check — 2026-12-02 (requested on this PR: "recheck the current state")
+
+Every finding was re-verified against current `master` @ `d243b2b`. The detailed findings above are left untouched as the audit snapshot of `265a885`. Seven findings are fixed by merged hardening PRs (#196, #197, #200–#205); three remain open or partially open.
+
+| # | Finding | State on `master` @ `d243b2b` | Issue |
+|---|---------|-------------------------------|-------|
+| F1 | HTTP actuator auth + input validation | ⚠️ **Partially fixed.** Null-guards on GET and POST instance routes (PR #201 + review fix `525f905`); 1 MB body cap, connection timeouts (PR #197). **Still open: `applyBodyCappedPost` assigns the parsed POST `value` straight to `thermostat.TargetTemperature` / `TargetHeatingCoolingState` (`http-listener.ts` ≈ L187/L233) with no type/range/enum check — `9999` and `"abc"` still get accepted; the attack simulations T6/T7 remain reproducible.** No auth added — deliberate scope decision documented in the listener header. | #185 **open** |
+| F2 | GET crash on unknown instance | ✅ Fixed — every instance route answers `404 {"error":"thermostat instance not found"}`; router wrapped in try/catch (PR #201, `da936ce`). | #186 closed |
+| F3 | OWM error JSON crashes process | ✅ Fixed — `resp.ok` guard in `weather-info.ts` (PR #204). | #189 closed |
+| F4 | `state.json` loaded unvalidated | ✅ Fixed — `state-validation.ts` + `validateFileState()`; an invalid file is backed up and re-seeded from config defaults (PR #202). | #187 closed |
+| F5 | Unbounded body / no rate limit / no timeouts | ✅ Largely fixed — `MAX_BODY_BYTES` 1 MB, sliding-window per-IP counter, timeouts (PR #197). Rate limiting is intentionally **measurement-only** (logs); enforcing is a future decision. | #190 closed |
+| F6 | Fastify API broken end-to-end | ✅ Fixed — the previously-never-registered reply-decorator plugin is registered and the valves API works (PR #205; code comment references this finding). | #191 closed |
+| F7 | No process-level crash guards | ✅ Fixed — `uncaughtException` / `unhandledRejection` handlers with bounded shutdown (PR #203). | #188 closed |
+| F8 | Dead code + unused dependencies | ⚠️ Partially fixed — MongoDB code + dependency removed (PR #200). **Still open: `express`, `pino`, `@logtail/pino`, `cross-fetch` remain in `dependencies`.** Update: `preheat-poc.ts` is no longer dead code — PR #210 wires it into the shadow transcript. | #193 **open** |
+| F9 | Dependency CVEs | ✅ Fixed — `mqtt@^5.16.0` closes all five MQTT.js advisories (PR #196); the EOL `mongodb` driver is gone entirely (PR #200). | #192, #199 closed |
+| F10 | Hygiene items | ⚠️ Still open — 404 body missing a space (`'Route ' + req.url + 'not found!'`, `http-listener.ts` L261); `set TargetTemperature` still fires `this.evaluateChanges().then()` without a `.catch` (`thermostat.ts` L988); instance names are checked non-empty but not charset-validated. | #194 **open** |
+
+**Net residual risk:** the one Critical item — F1's unvalidated POST setpoint writes (#185) — is still live and remains the top of the hardening queue; the crash class (F2), persistence class (F4), robustness class (F3/F7), and dependency class (F9) are closed.
+
 ---
 
 ## Detailed findings
