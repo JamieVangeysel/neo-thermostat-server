@@ -117,8 +117,7 @@ export function hasFreshSensorSample(
 
 /**
  * Return only outputs owned by this thermostat zone that should be switched off
- * on a sensor fault. The Arduino, not this service, now owns HEAT_ELEMENT;
- * WATER_VALVE is legacy and no longer controlled here.
+ * on a sensor fault. The Arduino, not this service, now owns HEAT_ELEMENT.
  */
 export function faultShutdownPlan<T extends FaultRelay>(zoneSwitches: readonly T[]): T[] {
   const zoneValves = zoneSwitches.filter(relay =>

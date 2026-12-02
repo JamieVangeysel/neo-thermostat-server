@@ -98,21 +98,18 @@ test('relay command rejects on disconnection or MQTT publish error', async () =>
   )
 })
 
-test('relay transition plans do not command the Arduino-owned heat element or retired water valve', () => {
+test('relay transition plans do not command the Arduino-owned heat element', () => {
   assert.ok(safety, 'sensor-safety helpers should be implemented')
   const switches = [
     { pinIndex: 1, type: 'HEAT', active: false },
     { pinIndex: 2, type: 'HEAT_VALVE', active: false },
     { pinIndex: 3, type: 'HEAT_ELEMENT', active: false },
     { pinIndex: 4, type: 'COOL', active: true },
-    { pinIndex: 5, type: 'COOL_ELEMENT', active: true },
-    { pinIndex: 6, type: 'WATER_VALVE', active: true }
+    { pinIndex: 5, type: 'COOL_ELEMENT', active: true }
   ]
   const heat = safety.relayTransitionPlan(switches, 'HEAT')
   assert.deepEqual(heat.turnOn.map(x => x.pinIndex), [1, 2])
   assert.deepEqual(heat.turnOff.map(x => x.pinIndex), [4, 5])
-  const water = safety.relayTransitionPlan(switches, 'WATER_VALVE')
-  assert.deepEqual(water, { turnOn: [], turnOff: [] })
 })
 
 test('fault shutdown continues across publish failures and reports all requested outputs', async () => {
@@ -120,30 +117,28 @@ test('fault shutdown continues across publish failures and reports all requested
   const zone = [
     { pinIndex: 1, type: 'HEAT_VALVE', active: true },
     { pinIndex: 2, type: 'HEAT_ELEMENT', active: true },
-    { pinIndex: 3, type: 'WATER_VALVE', active: true },
-    { pinIndex: 4, type: 'COOL', active: true }
+    { pinIndex: 3, type: 'COOL', active: true }
   ]
   const sent = []
   const result = await safety.executeFaultShutdown(zone, async relay => {
     sent.push(relay.pinIndex)
     if (relay.pinIndex === 1) throw new Error('broker unavailable')
   })
-  assert.deepEqual(sent, [1, 4])
-  assert.deepEqual(result.requestedPinIndexes, [1, 4])
+  assert.deepEqual(sent, [1, 3])
+  assert.deepEqual(result.requestedPinIndexes, [1, 3])
   assert.deepEqual(result.failures, [{ pinIndex: 1, message: 'broker unavailable' }])
 })
 
-test('fault shutdown turns off only this zone HVAC relays and never controls deprecated shared/hot-water relays', () => {
+test('fault shutdown turns off only this zone HVAC relays and never controls the deprecated shared heat element', () => {
   assert.ok(safety, 'sensor-safety helpers should be implemented')
   const heatValve = { pinIndex: 1, type: 'HEAT_VALVE', active: true }
   const sharedElement = { pinIndex: 2, type: 'HEAT_ELEMENT', active: true }
   const coolValve = { pinIndex: 3, type: 'COOL_VALVE', active: true }
   const coolElement = { pinIndex: 4, type: 'COOL_ELEMENT', active: true }
-  const waterValve = { pinIndex: 5, type: 'WATER_VALVE', active: true }
-  const vent = { pinIndex: 6, type: 'VENT', active: true }
+  const vent = { pinIndex: 5, type: 'VENT', active: true }
 
   assert.deepEqual(
-    safety.faultShutdownPlan([heatValve, sharedElement, coolValve, coolElement, waterValve, vent]).map(x => x.pinIndex),
-    [1, 3, 4, 6]
+    safety.faultShutdownPlan([heatValve, sharedElement, coolValve, coolElement, vent]).map(x => x.pinIndex),
+    [1, 3, 4, 5]
   )
 })

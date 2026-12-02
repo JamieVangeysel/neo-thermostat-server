@@ -14,7 +14,7 @@ This software can switch real heating equipment. Treat it as a prototype until t
 - `index.min.js` — generated at `npm run build` from `src/index.ts`; it is a build artifact, so it is gitignored and it is no longer committed (remove `index.min.js` after building and use `node index.min.js` only for local runs from the build output).
 - `config.json`, `data-log*.csv`, `temperature-history.json`, and `airQualityLog.csv` — runtime/local data. These are intentionally ignored by Git and must not be committed.
 
-The original design notes described a shared heat element and hot-water relay. The current installation has changed: the Arduino now manages the shared heating element automatically from heat demand, and hot-water relay 4 is retired. The thermostat must not command `HEAT_ELEMENT` or `WATER_VALVE`.
+The original design notes described a shared heat element and hot-water relay. The current installation has changed: the Arduino now manages the shared heating element automatically from heat demand, and hot-water relay 4 is retired. `HEAT_ELEMENT` must not be commanded by the thermostat; the `WATER_VALVE` switch type has been removed entirely.
 
 ## Architecture and data flow
 
@@ -81,7 +81,7 @@ Predictive preheat prototypes are shadow-only and issue no relay commands. The s
   A bare payload is also accepted for convenience: `"19.5"` sets the target temperature, and `"HEAT"`/`"OFF"`/`"COOL"`/`"AUTO"` set the mode. Unknown fields, invalid JSON, out-of-range setpoints, and unrecognised modes are rejected and logged rather than applied. Commands are applied through the same setter path as the REST API, so the config is persisted, the relay state is re-evaluated, and a fresh shadow status is published afterwards. Command topics are an actuation surface: do not expose the MQTT broker to untrusted clients, and prefer a broker ACL that restricts write access to command topics.
 - MongoDB persistence has been removed entirely (see the removal issue); the OpenWeatherMap key remains optional.
 
-Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. `WATER_VALVE` is deprecated and not controlled or listed by the thermostat. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.
+Switch types in `src/services/config.ts` include `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_ELEMENT`, `COOL_VALVE`, and `VENT`. `HEAT_ELEMENT` remains only for legacy configuration; the Arduino controls it. The former `WATER_VALVE` type has been removed entirely. Carefully verify which zone output each `pinIndex` controls before enabling the service. MQTT-reported state may be `UNKNOWN` until a status message arrives.
 
 ## Operating modes
 

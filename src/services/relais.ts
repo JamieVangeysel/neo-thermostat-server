@@ -148,10 +148,6 @@ export class Relais extends EventEmitter {
   async activate(type: SwitchTypeEnum): Promise<void> {
     this.platform.logger.debug(`Relais.activate() -- start`, type)
 
-    if (type === SwitchTypeEnum.WATER_VALVE) {
-      this.platform.logger.warn('WATER_VALVE is deprecated and is not controlled by the thermostat')
-      return
-    }
     if (type === SwitchTypeEnum.VENT) {
       this.platform.logger.error(`Relais.activate() -- type '${type}' cannot be controlled separately`)
       return
@@ -177,20 +173,14 @@ export class Relais extends EventEmitter {
   async deactivate(type: SwitchTypeEnum): Promise<void> {
     this.platform.logger.debug(`Relais.deactivate() -- start`, type)
 
-    switch (type) {
-      case SwitchTypeEnum.WATER_VALVE:
-        this.platform.logger.warn('WATER_VALVE is deprecated and is not controlled by the thermostat')
-        return
-    }
-
     await this.update()
     this.platform.logger.debug(`Relais.deactivate() -- end`)
   }
 
   async deactivateForSensorFault(): Promise<{ requestedPinIndexes: number[]; failures: { pinIndex: number; message: string }[] }> {
     // Send OFF to this zone's HVAC outputs even if the last reported state is OFF;
-    // local MQTT status may be missing or stale. Shared HEAT_ELEMENT and legacy
-    // WATER_VALVE are deliberately not addressed by this service.
+    // local MQTT status may be missing or stale. Shared HEAT_ELEMENT is
+    // deliberately not addressed by this service.
     return executeFaultShutdown(this.switches, relay => this.setState(relay, SwitchStateEnum.OFF, true))
   }
 

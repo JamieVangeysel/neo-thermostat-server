@@ -114,8 +114,6 @@ export enum SwitchTypeEnum {
   HEAT_VALVE = 'HEAT_VALVE',
   /** @deprecated The Arduino now manages this shared output from heat demand. */
   HEAT_ELEMENT = 'HEAT_ELEMENT',
-  /** @deprecated Hot-water relay control has been retired. */
-  WATER_VALVE = 'WATER_VALVE',
   COOL = 'COOL',
   COOL_ELEMENT = 'COOL_ELEMENT',
   COOL_VALVE = 'COOL_VALVE',

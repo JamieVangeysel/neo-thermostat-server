@@ -8,7 +8,7 @@ Assumptions and constraints:
 
 - Production credentials are managed separately from repository credentials. This plan does not rotate or reproduce any credentials; production values must continue to come from the deployment's secret mechanism.
 - The app controls real heating/cooling equipment. Software cannot guarantee a safe physical state if a relay, broker, power supply, or actuator fails. Preserve independent plant protections and a manual cutoff.
-- The Arduino now manages the shared heating element from zone heat demand; the thermostat must not command `HEAT_ELEMENT`. Hot-water relay 4 is retired; `WATER_VALVE` is deprecated and must not be controlled. On sensor fault, switch OFF only this thermostat zone's configured HVAC outputs.
+- The Arduino now manages the shared heating element from zone heat demand; the thermostat must not command `HEAT_ELEMENT`. Hot-water relay 4 is retired and the `WATER_VALVE` switch type has been removed. On sensor fault, switch OFF only this thermostat zone's configured HVAC outputs.
 - The current firmware files do not define the live production MQTT contract. Confirm the production sensor and relay message formats before changing them. Some proposed acknowledgements require matching firmware/controller changes.
 
 ## Current implementation facts used by this plan
@@ -44,7 +44,7 @@ Implemented in `src/services/sensor-safety.ts`, `src/services/thermostat.ts`, `s
 - Validate JSON payloads, finite temperature (`-20..60 C`) and RH (`0..100%`), source timestamps, clock skew, sample age, retained messages without a timestamp, and non-advancing timestamps before updating thermostat state.
 - Default sample timeout is 15 minutes; a first valid sample is required before automatic control can act. Invalid samples trigger the same zone shutdown immediately. Sensor faults clear when a fresh valid sample arrives.
 - Control continues to use `HeatIndex` as the user's intended apparent-temperature/comfort value. Raw sensor temperature is validated for data safety but does not replace the control variable.
-- On a fault, send non-retained QoS 1 OFF commands to this zone's `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_VALVE`, `COOL_ELEMENT`, and `VENT` outputs. Do not command `HEAT_ELEMENT` (Arduino-owned) or `WATER_VALVE` (retired). Retry broker-level failures at most three attempts, at 30-second intervals.
+- On a fault, send non-retained QoS 1 OFF commands to this zone's `HEAT`, `HEAT_VALVE`, `COOL`, `COOL_VALVE`, `COOL_ELEMENT`, and `VENT` outputs. Do not command `HEAT_ELEMENT` (Arduino-owned); the removed `WATER_VALVE` type no longer exists. Retry broker-level failures at most three attempts, at 30-second intervals.
 - Relay transition commands are serialized. Broker publish errors and offline/subscription failures are reported. The service waits for QoS 1 broker PUBACK but cannot verify physical actuation. MQTT status is exposed as ON/OFF/UNKNOWN and must not be described as a device-correlated acknowledgement.
 - `GET /<instance>/` includes `errorStatus`; `GET /<instance>/error-status` returns the detailed fault and latest MQTT-reported relay states.
 - `npm test` covers parsing/range/freshness, startup gating, stale retained payloads, zone-only shutdown planning, deprecated output exclusion, continued OFF attempts after failures, and broker publish callbacks. These are offline unit tests, not hardware tests.

@@ -1,11 +1,13 @@
-import { FastifyReply, FastifyRequest } from 'fastify'
-import { Platform } from '../../../platform'
-import { Thermostat } from '../../thermostat'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+import type { Platform } from '../../../platform'
 
 export default async function valvesController(fastify: any) {
   fastify.get('', handleGetValves)
   fastify.get('/:id/active', handleGetValveActive)
-  fastify.put('/:id/active', handlePutValveActive)
+  // Water-valve control (the legacy `WaterValveOn` PUT that called a non-existent
+  // `this.getThermostat(...)` decoration) has been dropped entirely; the relay
+  // never existed on Thermostat and the type is gone from config.ts. Read-only
+  // GET routes remain live.
   fastify.get('/:id/in-use', handleGetValveInUse)
 }
 
@@ -19,25 +21,16 @@ async function handleGetValves(request: FastifyRequest, reply: FastifyReply) {
     const allSwitches = platform.stateService.allRuntimeSwitches()
     const valves = allSwitches.filter(e => ['HEAT_VALVE', 'COOL_VALVE'].includes(e.type))
 
-    function mapValve(valve: { instanceName: string; pinIndex: number; type: string; active: boolean }) {
-      return {
-        id: valve.pinIndex,
-        name: `${valve.type} ${valve.pinIndex}`,
-        type: valve.type,
-        active: valve.active
-      }
-    }
-
-    let result = valves.map(mapValve)
+    const result = valves.map(valve => ({
+      id: valve.pinIndex,
+      name: `${valve.type} ${valve.pinIndex}`,
+      type: valve.type,
+      active: valve.active
+    }))
     platform.logger.log('result from get', result)
 
-    if (valves) {
-      response = reply.success(result, undefined, performance.now() - start)
-    } else {
-      response = reply.error('unknown server error', undefined, performance.now() - start)
-    }
+    response = reply.success(result, undefined, performance.now() - start)
   } catch (err) {
-    // platform.logger.error({ err }, 'unknown error', undefined, performance.now() - start)
     response = reply.error('unknown server error', undefined, performance.now() - start)
   }
 
@@ -54,38 +47,10 @@ async function handleGetValveActive(request: FastifyRequest<{ Params: { id: numb
     const valve = platform.stateService.findRuntimeSwitch(id)
     response = reply.success(valve?.active ?? false)
   } catch (err) {
-    // platform.logger.error({ err }, 'unknown error', undefined, performance.now() - start)
     response = reply.error('unknown server error', undefined, performance.now() - start)
   }
 
   return response
-}
-
-async function handlePutValveActive(request: FastifyRequest<{ Params: { id: number }, Body: { value: boolean } }>, reply: FastifyReply) {
-  const platform: Platform = request.locals
-  const id = +request.params.id
-
-  const start = performance.now()
-  let response: FastifyReply
-
-  try {
-    const found = platform.stateService.findRuntimeSwitch(id)
-    const findThermostatInstance = platform.config.instances.find(e => e.switches.some(x => x.pinIndex === id))
-    if (!found || !findThermostatInstance) throw new Error('valve not found')
-
-    this.getThermostat(findThermostatInstance.name ?? 'default').WaterValveOn = request.body.value
-    response = reply.success()
-  } catch (err) {
-    // platform.logger.error({ err }, 'unknown error', undefined, performance.now() - start)
-    response = reply.error('unknown server error', undefined, performance.now() - start)
-  }
-
-  return response
-}
-
-function getThermostat(instance_name: string): Thermostat | undefined {
-  if (!instance_name) return undefined
-  return this.platform.thermostats.find(e => e.Name === instance_name.substring(1))
 }
 
 async function handleGetValveInUse(request: FastifyRequest<{ Params: { id: number } }>, reply: FastifyReply) {
@@ -98,7 +63,6 @@ async function handleGetValveInUse(request: FastifyRequest<{ Params: { id: numbe
     const valve = platform.stateService.findRuntimeSwitch(id)
     response = reply.success(valve?.active ?? false)
   } catch (err) {
-    // platform.logger.error({ err }, 'unknown error', undefined, performance.now() - start)
     response = reply.error('unknown server error', undefined, performance.now() - start)
   }
 
