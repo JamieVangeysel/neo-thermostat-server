@@ -1,4 +1,5 @@
 import type { ThermalTransitionResponse } from './thermal-response-poc'
+import type { PreheatEstimate } from './preheat-poc'
 
 export type ShadowAction =
   | 'SHADOW_WOULD_START_HEAT'
@@ -45,6 +46,23 @@ export interface ShadowDecisionInput {
   mqttReportedRelays?: { pinIndex: number; type: string; state: 'ON' | 'OFF' | 'UNKNOWN'; reportedAt?: string }[]
   errorStatus?: unknown
   minimumCases?: number
+  /**
+   * Live snapshot of the predictive preheat POC (issue #208). Advisory like
+   * everything else in this transcript: the estimate is computed from the
+   * collected history window and published for observation only — it never
+   * alters thresholds or relay commands.
+   */
+  preheat?: PreheatShadowSnapshot | null
+}
+
+/** One evaluation of the preheat POC against the live shadow window. */
+export interface PreheatShadowSnapshot {
+  computedAt: string
+  historySampleCount: number
+  historySource?: string
+  historyStartAt?: string | null
+  historyEndAt?: string | null
+  estimate: PreheatEstimate
 }
 
 interface ResponseStats {
@@ -83,6 +101,7 @@ export function buildShadowTranscript(input: ShadowDecisionInput): Record<string
   const usableProfile = profileReady && thresholdsCompatible
   const shadowOnC = usableProfile ? proposedOnC : input.baselineHeatingMinC
   const shadowOffC = usableProfile ? proposedOffC : input.baselineHeatingMaxC
+  const preheat = input.preheat ?? null
   const baselineAction = decide(input, input.baselineHeatingMinC, input.baselineHeatingMaxC)
   let shadowAction: ShadowAction
   if (!input.sensorFresh) shadowAction = 'INHIBITED_STALE_SENSOR'
@@ -117,11 +136,14 @@ export function buildShadowTranscript(input: ShadowDecisionInput): Record<string
     `Historical ${band} profile: HEAT_ON confirmed=${heatOn.confirmed}/${heatOn.cases}, p90 post-switch drop=${formatMetric(heatOn.p90AdverseDriftC)}°C, p90 response lag=${formatMetric(heatOn.p90LagMinutes)}min; HEAT_OFF confirmed=${heatOff.confirmed}/${heatOff.cases}, p90 residual rise=${formatMetric(heatOff.p90AdverseDriftC)}°C, p90 response lag=${formatMetric(heatOff.p90LagMinutes)}min.`,
     `Shadow thresholds: HEAT ON at/below ${fixed(shadowOnC)}°C (uncapped=${fixed(proposedOnUncappedC)}°C); HEAT OFF at/above ${fixed(shadowOffC)}°C (uncapped=${fixed(proposedOffC)}°C); profileReady=${usableProfile}; thresholdOrderValid=${thresholdsCompatible}.`,
     `Evaluation: baseline=${baselineAction}; shadow=${shadowAction}; ${reason}`,
+    preheat
+      ? `Preheat POC: ready=${preheat.estimate.ready}; samples=${preheat.historySampleCount} (source=${preheat.historySource ?? 'unavailable'}); trigger=${fixed(preheat.estimate.preheatTriggerC)}°C vs baseline ${fixed(preheat.estimate.baselineTriggerC)}°C (advance=${fixed(preheat.estimate.advanceC)}°C); lead=${formatMetric(preheat.estimate.heatingLeadMinutes)}min; cooling=${formatMetric(preheat.estimate.coolingRateCPerHour)}°C/h; recovery=${formatMetric(preheat.estimate.heatUpRateCPerHour)}°C/h; request heat now: preheat=${preheat.estimate.shouldRequestHeat}, baseline=${preheat.estimate.baselineWouldRequestHeat}${preheat.estimate.reason ? `; reason=${preheat.estimate.reason}` : ''}.`
+      : 'Preheat POC: not evaluated yet (no history window collected).',
     'Actuation: none. These values do not alter Thermostat.evaluateChanges() or publish relay commands.'
   ]
 
   return {
-    version: 1,
+    version: 2,
     kind: 'thermostat-preheat-shadow-decision',
     instance: input.instanceName,
     lifecycle: input.lifecycle,
@@ -158,6 +180,7 @@ export function buildShadowTranscript(input: ShadowDecisionInput): Record<string
       uncappedHeatingMaxC: proposedOffC,
       compatible: thresholdsCompatible
     },
+    preheat: preheat ? { ...preheat } : null,
     baselineAction,
     shadowAction,
     reason,

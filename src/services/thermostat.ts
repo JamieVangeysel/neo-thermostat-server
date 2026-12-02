@@ -9,6 +9,9 @@ import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponse
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
 import type { TemperatureHistorySample } from './temperature-history'
 import { buildShadowTranscript } from './thermal-shadow'
+import { estimatePreheat } from './preheat-poc'
+import type { PreheatSample } from './preheat-poc'
+import { collectPreheatSamples, pushPreheatSample, MAX_PREHEAT_SAMPLES, PREHEAT_WINDOW_DAYS } from './preheat-shadow'
 import { resolveHumidityPublishTopic, resolveMqttBrokerConfig, resolveSensorTopic, resolveTemperaturePublishTopic, resolveThermostatCommandTopic, resolveThermostatStatusTopic } from './mqtt-topic-compat'
 import { parseMqttCommand } from './mqtt-command'
 import type { RuntimeInstanceState } from './state-service'
@@ -56,6 +59,12 @@ export class Thermostat {
   private lastShadowSampleTimestampMs?: number
   private shadowProfileRefreshInProgress = false
   private pendingShadowSamples: ThermalTransitionSample[] = []
+  // Issue #208: rolling estimator window for the predictive preheat POC. Shadow/advisory only;
+  // docs/preheat-poc.md keeps its control-integration gate (no thresholds, no evaluateChanges, no relays).
+  private preheatSamples: PreheatSample[] = []
+  private preheatHistorySource = 'not-loaded'
+  private preheatHistoryStartAt: string | null = null
+  private preheatHistoryEndAt: string | null = null
   private lastShadowDecisionSignature = ''
   private lastShadowPublishedAtMs = 0
   private shadowStatusTopicsWarningLogged = false
@@ -237,6 +246,23 @@ export class Thermostat {
         transitions: profile.totalResponseCount,
         retainedTransitions: this.shadowResponses.length
       })
+      try {
+        const preheatWindow = await collectPreheatSamples(logPath)
+        const liveNewer = this.preheatSamples.filter(sample =>
+          preheatWindow.endAtMs === null || sample.timestampMs > preheatWindow.endAtMs)
+        this.preheatSamples = [...preheatWindow.samples, ...liveNewer].slice(-MAX_PREHEAT_SAMPLES)
+        this.preheatHistorySource = `data-log-${this.instance_name}.csv (streamed ${PREHEAT_WINDOW_DAYS}-day window)`
+        this.preheatHistoryStartAt = preheatWindow.startAtMs === null ? null : new Date(preheatWindow.startAtMs).toISOString()
+        this.preheatHistoryEndAt = preheatWindow.endAtMs === null ? null : new Date(preheatWindow.endAtMs).toISOString()
+        this.platform.logger.info('Thermostat preheat shadow window refreshed', {
+          instance: this.instance_name,
+          samples: this.preheatSamples.length,
+          inWindow: preheatWindow.parsedCount,
+          truncated: preheatWindow.truncated
+        })
+      } catch (error) {
+        this.platform.logger.warn('Could not refresh preheat shadow window; keeping the previous window', error)
+      }
     } catch (error) {
       this.platform.logger.warn('Could not refresh thermostat shadow phase profile; using previously loaded profile', error)
     } finally {
@@ -262,6 +288,11 @@ export class Thermostat {
       outdoorTempC: this.currentForecast?.main?.temp ?? 0,
       targetTemperatureC: this.TargetTemperature,
       heatingOn: this.state.currentHeatingCoolingState === HeatingCoolingStateEnum.HEAT
+    }
+    // The preheat estimator needs a real outdoor temperature; the sample above uses 0 as the
+    // no-forecast sentinel, which would poison the outdoor matching, so skip those samples.
+    if (this.currentForecast !== undefined && this.currentForecast.main?.temp !== undefined) {
+      pushPreheatSample(this.preheatSamples, sample)
     }
     if (this.shadowProfileRefreshInProgress) {
       if (this.pendingShadowSamples.length >= 128) this.pendingShadowSamples.shift()
@@ -291,6 +322,32 @@ export class Thermostat {
     }
     this.shadowResponses[this.shadowResponseBufferIndex] = response
     this.shadowResponseBufferIndex = (this.shadowResponseBufferIndex + 1) % MAX_STORED_THERMAL_RESPONSES
+  }
+
+  /**
+   * Issue #208: evaluate the preheat POC against the rolling estimator window so its
+   * suggestion rides the retained shadow transcript. Advisory only — the estimate never
+   * feeds evaluateChanges(), thresholds, or relay commands.
+   */
+  private buildPreheatShadowSnapshot(nowMs: number, baselineHeatingMinC: number) {
+    const estimate = estimatePreheat({
+      history: this.preheatSamples,
+      current: {
+        heatIndexC: this.HeatIndex,
+        outdoorTempC: this.currentForecast?.main?.temp ?? Number.NaN,
+        heatingOn: this.state.currentHeatingCoolingState === HeatingCoolingStateEnum.HEAT
+      },
+      targetHeatIndexC: this.TargetTemperature,
+      baselineHeatingMinC
+    })
+    return {
+      computedAt: new Date(nowMs).toISOString(),
+      historySampleCount: this.preheatSamples.length,
+      historySource: this.preheatHistorySource,
+      historyStartAt: this.preheatHistoryStartAt,
+      historyEndAt: this.preheatHistoryEndAt,
+      estimate
+    }
   }
 
   private async publishShadowTranscript(force: boolean = false, lifecycle?: 'starting' | 'running' | 'stopping' | 'stopped'): Promise<void> {
@@ -330,7 +387,8 @@ export class Thermostat {
         historyEndAt: this.shadowHistoryEndAt,
         currentPhase: this.shadowAccumulator.currentPhaseSummary(now, this.HeatIndex, this.CurrentTemperature),
         mqttReportedRelays: this.relais.mqttReportedRelays,
-        errorStatus: this.ErrorStatus
+        errorStatus: this.ErrorStatus,
+        preheat: this.buildPreheatShadowSnapshot(now, thresholds.heatingMin)
       })
       const signature = JSON.stringify({
         lifecycle: transcript.lifecycle,
@@ -341,6 +399,8 @@ export class Thermostat {
         shadowAction: transcript.shadowAction,
         thresholds: transcript.thresholds.shadow,
         profileReady: transcript.profile.ready,
+        preheatReady: transcript.preheat?.estimate.ready ?? false,
+        preheatWouldRequestHeat: transcript.preheat?.estimate.shouldRequestHeat ?? false,
         error: this.ErrorStatus?.code ?? null
       })
       if (!force && signature === this.lastShadowDecisionSignature && now - this.lastShadowPublishedAtMs < 5 * 60_000) return

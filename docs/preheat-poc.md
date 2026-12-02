@@ -1,10 +1,10 @@
 # Predictive preheat POC
 
-## Status: stable and here to stay
+## Status: enabled inside the shadow transcript (still never actuates)
 
-The predictive-preheat temperature construction is confirmed working and is a permanent part of the system's read-only advisory tooling. It remains an offline, read-only baseline trigger calculator: it never calls `Thermostat.evaluateChanges()`, changes runtime thresholds, or issues relay commands, and it is intended to stay that way. For the phase-by-phase analysis that runs in the live thermostat, see [`thermal-response-poc.md`](thermal-response-poc.md).
+The predictive-preheat temperature construction is confirmed working and is a permanent part of the system's read-only advisory tooling. Since issue #208 it also runs at runtime inside the thermostat: the retained shadow transcript (`thermostat-preheat-shadow-decision`) carries a `preheat` snapshot — a rolling ~14-day streaming sample window is collected at each profile refresh, extended with live HEAT-demand samples, and the estimator's trigger/lead values are published alongside the phase-profile decision. It still never calls `Thermostat.evaluateChanges()`, changes runtime thresholds, or issues relay commands, and it is intended to stay that way. For the phase-by-phase analysis that shares the same transcript, see [`thermal-response-poc.md`](thermal-response-poc.md).
 
-This is an offline, read-only proof of concept. It estimates when a room will cross the existing low heating threshold and moves the suggested trigger earlier by the estimated heat-system response time. It does not call `Thermostat.evaluateChanges()`, change runtime thresholds, or issue relay commands. For the preferred phase-by-phase January/February analysis of post-switch extrema, use [`thermal-response-poc.md`](thermal-response-poc.md); this threshold calculator is only a simple baseline.
+Offline runs remain available and unchanged (`npm run preheat:poc`); the runtime shadow path reuses the same estimator (`src/services/preheat-poc.ts`) and the same CSV row semantics (HEAT-demand rows only, `heat-index` as the control value), streamed so no full CSV is ever in memory. Live samples are only fed while a forecast provides a real outdoor temperature, because the `0` sentinel described under "Data caveats" would poison outdoor matching.
 
 Run the synthetic example:
 
