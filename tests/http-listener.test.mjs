@@ -86,3 +86,39 @@ test('target-temperature GET returns current value', async () => {
     await listener.close()
   }
 })
+
+// The two POST routes dereference getThermostat(instance) and must null-guard
+// it exactly like the GET routes (review feedback on PR #201).
+for (const path of ['/target-temperature', '/target-state']) {
+  test(`POST ${path} for an unknown instance returns 404 and keeps the server alive`, async () => {
+    const { listener, port } = await startListener()
+    try {
+      const res = await httpReq(port, `/unknown${path}`, 'POST', JSON.stringify({ value: 21 }))
+      assert.equal(res.status, 404)
+      assert.match(res.body, /thermostat instance not found/)
+      // Server still responds normally after the null-guarded 404.
+      const after = await httpReq(port, '/living/target-temperature', 'GET')
+      assert.equal(after.status, 200)
+    } finally {
+      await listener.close()
+    }
+  })
+}
+
+// F2 (issue #186): an unknown instance name must return 404 and must NOT crash
+// the process; the listener stays up and serves subsequent requests.
+for (const path of ['/current-temperature', '/current-relative-humidity', '/target-temperature', '/current-state', '/target-state']) {
+  test(`GET ${path} for an unknown instance returns 404 and keeps the server alive`, async () => {
+    const { listener, port } = await startListener()
+    try {
+      const res = await httpReq(port, `/unknown${path}`, 'GET')
+      assert.equal(res.status, 404)
+      assert.match(res.body, /thermostat instance not found/)
+      // Server still responds normally after the null-guarded 404.
+      const after = await httpReq(port, '/living/target-temperature', 'GET')
+      assert.equal(after.status, 200)
+    } finally {
+      await listener.close()
+    }
+  })
+}

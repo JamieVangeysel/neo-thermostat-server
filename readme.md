@@ -11,7 +11,7 @@ This software can switch real heating equipment. Treat it as a prototype until t
 - `relais-outlet/` — an ESP8266 relay/web-server sketch and a detached HTML response fragment.
 - `index.html` — a local, experimental CO2/air-quality chart; it requests a development endpoint.
 - `testing.csv` — sample/simulation data, not live telemetry.
-- `index.min.js` — checked-in minified bundle generated from `src/index.ts`; rebuild and review it after source changes.
+- `index.min.js` — generated at `npm run build` from `src/index.ts`; it is a build artifact, so it is gitignored and it is no longer committed (remove `index.min.js` after building and use `node index.min.js` only for local runs from the build output).
 - `config.json`, `data-log*.csv`, `temperature-history.json`, and `airQualityLog.csv` — runtime/local data. These are intentionally ignored by Git and must not be committed.
 
 The original design notes described a shared heat element and hot-water relay. The current installation has changed: the Arduino now manages the shared heating element automatically from heat demand, and hot-water relay 4 is retired. `HEAT_ELEMENT` must not be commanded by the thermostat; the `WATER_VALVE` switch type has been removed entirely.
@@ -44,7 +44,7 @@ npm run build
 node index.min.js
 ```
 
-`npm run build` overwrites the tracked `index.min.js`. Review that generated diff before committing. There is no lint or start script. The project has no checked-in Arduino build configuration, so the sketches have not been shown to compile as part of the Node build.
+`npm run build` emits `index.min.js`, which is gitignored (it is generated output, not source) so it is never committed. There is no lint or start script. The project has no checked-in Arduino build configuration, so the sketches have not been shown to compile as part of the Node build.
 
 Development mode makes the Fastify route prefix `/test`; production uses `/v1` unless `APP_VERSION` is set. The Fastify listener is on port `config.port + 1` (default 8081 when `config.port` is 8080). The plain HTTP listener uses `config.hostname` and `config.port`.
 

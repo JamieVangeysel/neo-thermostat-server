@@ -99,6 +99,10 @@ export class HttpListener {
       const url = regex?.groups?.url ?? '/'
       this.platform.logger.debug(`HttpListener.req() -- `, instance?.substring(1), url)
 
+      // F2 (issue #186): no route may crash the process. The whole switch runs
+      // inside a try/catch so any future unguarded error returns a 500 instead
+      // of terminating the server (which owns a heating relay).
+      try {
       switch (`${url}|${req.method}`) {
         case '/|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/', returning current status.`)
@@ -127,63 +131,110 @@ export class HttpListener {
           break
         }
 
-        case '/current-temperature|GET':
+        case '/current-temperature|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/current-temperature', returning current temperature.`)
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           res.writeHead(200, {
             'Content-Type': 'application/json'
           })
-          res.end(JSON.stringify(valueResponse(this.getThermostat(instance).HeatIndex)))
+          res.end(JSON.stringify(valueResponse(thermostat.HeatIndex)))
           break
+        }
 
-        case '/current-relative-humidity|GET':
+        case '/current-relative-humidity|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/current-relative-humidity', returning current relative-humidity.`)
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           res.writeHead(200, {
             'Content-Type': 'application/json'
           })
-          res.end(JSON.stringify(valueResponse(this.getThermostat(instance).CurrentRelativeHumidity)))
+          res.end(JSON.stringify(valueResponse(thermostat.CurrentRelativeHumidity)))
           break
+        }
 
-        case '/target-temperature|GET':
+        case '/target-temperature|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/target-temperature', returning target temperature.`)
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           res.writeHead(200, {
             'Content-Type': 'application/json'
           })
-          res.end(JSON.stringify(valueResponse(this.getThermostat(instance).TargetTemperature)))
+          res.end(JSON.stringify(valueResponse(thermostat.TargetTemperature)))
           break
+        }
 
-        case '/target-temperature|POST':
+        case '/target-temperature|POST': {
           this.platform.logger.debug(`HttpListener.post() -- received request POST '/target-temperature', setting target temperature.`)
-
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           this.applyBodyCappedPost(req, res, (value) => {
-            this.getThermostat(instance).TargetTemperature = value
+            thermostat.TargetTemperature = value
             this.platform.logger.debug('Set target temperature to: ' + value)
           })
           break
+        }
 
-        case '/current-state|GET':
+        case '/current-state|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/current-state', returning current state.`)
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           res.writeHead(200, {
             'Content-Type': 'application/json'
           })
-          res.end(JSON.stringify(valueResponse(this.getThermostat(instance).CurrentHeatingCoolingState)))
+          res.end(JSON.stringify(valueResponse(thermostat.CurrentHeatingCoolingState)))
           break
+        }
 
-        case '/target-state|GET':
+        case '/target-state|GET': {
           this.platform.logger.debug(`HttpListener.get() -- received request '/target-state', returning target state.`)
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           res.writeHead(200, {
             'Content-Type': 'application/json'
           })
-          res.end(JSON.stringify(valueResponse(this.getThermostat(instance).TargetHeatingCoolingState)))
+          res.end(JSON.stringify(valueResponse(thermostat.TargetHeatingCoolingState)))
           break
+        }
 
-        case '/target-state|POST':
+        case '/target-state|POST': {
           this.platform.logger.debug(`HttpListener.post() -- received request POST '/target-state', setting target state.`)
-
+          const thermostat = this.getThermostat(instance)
+          if (!thermostat) {
+            res.writeHead(404, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'thermostat instance not found' }))
+            break
+          }
           this.applyBodyCappedPost(req, res, (value) => {
-            this.getThermostat(instance).TargetHeatingCoolingState = value
+            thermostat.TargetHeatingCoolingState = value
             this.platform.logger.debug('Set target state to: ' + value)
           })
           break
+        }
 
         // case '/heating-valve/active|GET':
         //   // return on state for outlet (relais with switch type HEAT_VALVE)
@@ -209,6 +260,17 @@ export class HttpListener {
           })
           res.end(JSON.stringify({ error: 'Route ' + req.url + 'not found!' }))
           break
+      }
+      } catch (error) {
+        // F2 (issue #186): a route error must never kill the process. Log it and
+        // return a 500 instead of terminating the heating controller.
+        this.platform.logger.error('HttpListener.req() -- unhandled route error', error)
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'Internal server error' }))
+        } else {
+          res.end()
+        }
       }
     })
 
