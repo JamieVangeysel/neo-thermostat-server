@@ -46,6 +46,8 @@ Every finding was re-verified against current `master` @ `d243b2b`. The detailed
 
 **Net residual risk:** the one Critical item — F1's unvalidated POST setpoint writes (#185) — is still live and remains the top of the hardening queue; the crash class (F2), persistence class (F4), robustness class (F3/F7), and dependency class (F9) are closed.
 
+**Discovered during this re-check (filed as issue #211, not part of the original F1–F10):** `package-lock.json` is out of sync with `package.json` (`@types/node` lock 14.x vs required ^22; `undici-types` missing), so `npm ci` fails on fresh clones and clean-checkout test runs collapse into misleading `Cannot find package 'fastify'` failures. The fix is a lock resync only; with deps installed, `master` @ `d243b2b` tests 101/101 green.
+
 ---
 
 ## Detailed findings
