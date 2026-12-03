@@ -1,12 +1,33 @@
-export interface PreheatSample {
-  timestampMs: number
-  /** Use the thermostat's apparent-temperature control value, not raw air temperature. */
-  heatIndexC: number
-  rawTemperatureC?: number
-  outdoorTempC: number
-  /** This is the thermostat's logged HEAT request/state, not independent pump feedback. */
-  heatingOn: boolean
-  targetTemperatureC?: number
+import type { ThermalTransitionSample } from './thermal-transition.ts'
+import { heatingMinC } from './temperature-thresholds.ts'
+
+/**
+ * Predictive preheat estimator (issue #208).
+ *
+ * Estimates room heat loss and recovery from historical OFF/HEAT periods and
+ * suggests a heat-ON trigger advanced earlier than the baseline lower
+ * threshold by the estimated recovery lead. Pure math: it reads history and
+ * returns a suggestion; it never commands a relay. Whether the suggestion is
+ * acted on is decided by the thermostat control path.
+ *
+ * The type was previously its own `PreheatSample` clone of
+ * `ThermalTransitionSample`; one row of the shared CSV parser satisfies both
+ * roles, so they are one type now.
+ */
+export type PreheatSample = ThermalTransitionSample
+
+// The CSV adapter is the shared one; re-exported under the name the estimator
+// tooling and tests already use (the old POC kept its own private parser).
+export { parseThermostatCsv } from './thermostat-csv.ts'
+
+/**
+ * The thermostat's existing lower heat-ON trigger for a given target — the
+ * same band `Thermostat.thresholds.heatingMin` returns. The estimator advances
+ * *this* value, never a private copy, so trigger and baseline cannot drift
+ * (kept under the old POC name for tool compatibility).
+ */
+export function existingHeatingMinC(targetTemperatureC: number): number {
+  return heatingMinC(targetTemperatureC)
 }
 
 export interface PreheatInput {
@@ -49,16 +70,10 @@ const DEFAULT_OUTDOOR_MATCH_RANGE_C = 5
 const DEFAULT_MAX_ADVANCE_C = 0.6
 const DEFAULT_MAX_LEAD_MINUTES = 120
 
-/** Mirrors the existing thermostat's fixed lower heating threshold for the POC. */
-export function existingHeatingMinC(targetHeatIndexC: number): number {
-  const maxTemperatureCycleDelta = 1.1
-  const correctionTemp = maxTemperatureCycleDelta / 4
-  return targetHeatIndexC - (maxTemperatureCycleDelta / 2) + correctionTemp
-}
-
 /**
  * Estimate room heat loss and recovery from historical OFF/HEAT periods.
- * This is a read-only POC: it returns a suggestion and never commands a relay.
+ * When history is unusable, the estimate is not-ready and its trigger equals
+ * the baseline — every consumer must treat not-ready as "behave as before".
  */
 export function estimatePreheat(input: PreheatInput): PreheatEstimate {
   const {
@@ -130,52 +145,6 @@ export function estimatePreheat(input: PreheatInput): PreheatEstimate {
     matchedCoolingSegments: coolingSegments.length,
     matchedHeatingSegments: heatingSegments.length
   }
-}
-
-/** Parse the current thermostat CSV schema; ignores COOL/AUTO and malformed rows. */
-export function parseThermostatCsv(csv: string): PreheatSample[] {
-  const lines = csv.replace(/^\uFEFF/, '').replace(/\u0000/g, '').split(/\r?\n/).filter(line => line.trim() !== '')
-  if (lines.length < 2) return []
-  const headers = lines[0].split(',').map(header => header.trim().toLowerCase())
-  const columns = {
-    date: headers.indexOf('date'),
-    state: headers.indexOf('state'),
-    targetState: headers.indexOf('target-state'),
-    rawTemperature: headers.indexOf('temperature'),
-    target: headers.indexOf('target-temperature'),
-    outdoor: headers.indexOf('outside-temperature'),
-    heatIndex: headers.indexOf('heat-index')
-  }
-  if (Object.values(columns).some(index => index < 0)) {
-    throw new Error('CSV must contain date,state,target-state,temperature,target-temperature,outside-temperature,heat-index columns')
-  }
-
-  const samples: PreheatSample[] = []
-  for (const line of lines.slice(1)) {
-    const cells = line.split(',').map(cell => cell.trim())
-    if (cells.length < headers.length) continue
-    const dateText = cells[columns.date].replace(' ', 'T')
-    const timestampMs = Date.parse(dateText)
-    const state = cells[columns.state].trim() === '' ? Number.NaN : Number(cells[columns.state])
-    const targetState = cells[columns.targetState].trim() === '' ? Number.NaN : Number(cells[columns.targetState])
-    const rawTemperatureC = cells[columns.rawTemperature].trim() === '' ? Number.NaN : Number(cells[columns.rawTemperature])
-    const targetTemperatureC = cells[columns.target].trim() === '' ? Number.NaN : Number(cells[columns.target])
-    const outdoorTempC = cells[columns.outdoor].trim() === '' ? Number.NaN : Number(cells[columns.outdoor])
-    const heatIndexC = cells[columns.heatIndex].trim() === '' ? Number.NaN : Number(cells[columns.heatIndex])
-    if (!Number.isFinite(timestampMs) || ![0, 1].includes(state) || targetState !== 1 ||
-        !Number.isFinite(rawTemperatureC) ||
-        !Number.isFinite(targetTemperatureC) || !Number.isFinite(outdoorTempC) || !Number.isFinite(heatIndexC)) continue
-
-    samples.push({
-      timestampMs,
-      heatIndexC,
-      rawTemperatureC,
-      outdoorTempC,
-      heatingOn: state === 1,
-      targetTemperatureC
-    })
-  }
-  return samples.sort((left, right) => left.timestampMs - right.timestampMs)
 }
 
 function buildSegments(history: PreheatSample[], minSegmentMs: number, maxGapMs: number): Segment[] {

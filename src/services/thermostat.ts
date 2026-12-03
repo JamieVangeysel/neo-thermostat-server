@@ -4,7 +4,8 @@ import { FileSystem } from './filesystem'
 import { OpenWeatherMapResponse, WeatherInfoService } from './weather-info'
 import { isCoolType, isHeatType, IThermostatInstanceConfig, SwitchTypeEnum } from './config'
 import { connect, MqttClient } from 'mqtt'
-import type { ThermalTransitionResponse, ThermalTransitionSample } from './thermal-response-poc'
+import type { ThermalTransitionResponse, ThermalTransitionSample } from './thermal-transition'
+import { heatingMaxC, heatingMinC } from './temperature-thresholds'
 import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponseAccumulator } from './thermal-response-stream'
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
 import type { TemperatureHistorySample } from './temperature-history'
@@ -694,18 +695,7 @@ export class Thermostat {
           this.platform.logger.error('Thermostat.handleHeatState() -- Error while turning off the heater, try again next cycle.')
           this.retries++
         }
-      } // else if (currentTemp <= this.TargetTemperature) {
-      // tslint:disable-next-line: max-line-length
-      //   this.platform.logger.debug('Thermostat.handleHeatState() -- turn on heating since current temperature is below the target temperature')
-      //   try {
-      //     this.relais.activate(SwitchTypeEnum.HEAT)
-      //     this.state.currentHeatingCoolingState = HeatingCoolingStateEnum.HEAT
-      //     this.retries = 0
-      //   } catch {
-      //     this.platform.logger.error('Thermostat.handleHeatState() -- Error while turning off the heater, try again next cycle.')
-      //     this.retries++
-      //   }
-      // }
+      }
     }
 
     this.platform.logger.debug('Thermostat.handleHeatState() -- end')
@@ -750,32 +740,22 @@ export class Thermostat {
   }
 
   /**
-   * @description
-   * https://shop.hellowynd.com/products/halo-home-purifier-bundle
-   * https://airthinx.io/iaq/
+   * Heating/cooling cycle band and temperature-drift alarm limits.
+   *
+   * The hysteresis band around the target lives in `temperature-thresholds.ts`
+   * as the single source of truth, shared with the preheat estimator (issue
+   * #208). This getter previously also computed a fan speed and an "operating
+   * temperature" from the weather forecast and carried commented-out cold-start
+   * threshold experiments; neither ever affected the returned values (they only
+   * produced debug log lines) and the forecast branch used `CurrentTemperature`
+   * for both the air and median temperature, so it was removed during the
+   * preheat cleanup rather than kept as decoration.
+   *
    * @readonly
    * @private
-   * @type {TemperatureThresholds}
    * @memberof Thermostat
    */
   private get thresholds() {
-    // 5.2.3.3.2
-
-    // We have forecast data, we will add this data to out calculation to ensure nicer living conditions
-    // temperature sensor heights .1m, .6m, 1.1m, 1.7m
-    // vertical temp difference
-    // const tempVerticalDeltaStanding = 4.0
-    // const tempVerticalDeltaSitting = 3.0
-
-    // fan speed calculations for temperature
-    // const maxFanSpeed = 0.8 // at temperature 25.5
-    // const minFanSpeed = 0.15 // at temperature 22.5
-
-    // const minFloorTemp = 19
-    // const maxFloorTemp = 29
-    // Maximum temperature delta during cycling temperature when cycle in 15minutes, otherwise use ramp stats
-    const maxTemperatureCycleDelta = 1.1
-    const correctionTemp = maxTemperatureCycleDelta / 4
     // Temperature drift(ramp) max during warming up or cooling down.
     const maxQuarterTemperatureDelta = 1.1
     const maxHalfHourTemperatureDelta = 1.7
@@ -783,86 +763,17 @@ export class Thermostat {
     const maxTwoHourTemperatureDelta = 2.8
     const maxFourHourTemperatureDelta = 3.3
 
-    const Ta = this.CurrentTemperature // air temperature measured with dry bulb
-    const currentTemp = this.CurrentTemperature // air temperature measured with dry bulb
-    if (this.currentForecast) {
-      const Tr = this.CurrentTemperature // median temperature
-
-      const v = 50.49 - (4.4047 * Ta) + (0.096425 * Math.pow(Ta, 2))
-      this.platform.logger.debug(`Thermostat.thresholds -- Desired fan speed: ${v}m/s.`)
-
-      /** @type {number} Operating temperature */
-      let To
-      if (v < 0.1) {
-        To = (Ta + Tr) / 2
-      } else {
-        To = (Tr + (Ta * Math.sqrt(10 * v))) / (1 + Math.sqrt(10 * v))
-      }
-      this.platform.logger.debug(`Thermostat.thresholds -- Operating Temperature: ${To}`)
-
-    } else {
-      // There is no forecast data, apiKey is not set or there are connection issues.
-    }
-    // const setTemp = this.TargetTemperature + (this.outsideWeather.main.temp * 0.0633)
-    // const tempLow = this.CurrentTemperature <= (setTemp - maxTemperatureCycleDelta / 2)
-    // const tempHigh = this.CurrentTemperature > (setTemp + maxTemperatureCycleDelta / 2)
-
     // calculate min and max HEAT and COOL thresholds based on target temperature.
-    // Later we will add integrations with outside temperature, humidity and history
-    // cool down and warm up periods and future weather forecast
-
-    // calculate dynamic heating and colling min and max based on delta's
-    const heatingMax = this.TargetTemperature + (maxTemperatureCycleDelta / 2) - (correctionTemp / 2)
-    const heatingMin = this.TargetTemperature - (maxTemperatureCycleDelta / 2) + correctionTemp
-    const coolingMax = this.TargetTemperature + (maxTemperatureCycleDelta / 2) - (correctionTemp / 2)
-    const coolingMin = this.TargetTemperature - (maxTemperatureCycleDelta / 2) + correctionTemp
-
-    // let heatingMinTH = 0
-    // let heatingMaxTH = 0
-    // let coolingMinTH = 0
-    // let coolingMaxTH = 0
-
-    const deltas = this.temperatureDeltas
-
-    // check if there is a delta history if not run cold start
-    if (this.temperatureHistory.length > 0) {
-      // calculate the heating Minimum based on temperature delta's and normal operating temperatures
-      // if history min temp is lower than allowed min set history min to current min
-      const lowestDelta = Math.min(
-        deltas.quarterTemperatureDelta.min,
-        deltas.halfHourTemperatureDelta.min,
-        deltas.oneHourTemperatureDelta.min,
-        deltas.twoHourTemperatureDelta.min,
-        deltas.fourHourTemperatureDelta.min
-      )
-      if (lowestDelta < heatingMin) {
-        // heatingMinTH = lowestDelta
-        // heatingMaxTH = heatingMinTH + maxTemperatureCycleDelta - correctionTemp
-      }
-    } else {
-      // HEATING cold start set min to current temp is lower than allowed min temp
-      if (currentTemp < heatingMin) {
-        // curent temp is lower then allowed minimum
-        // heatingMinTH = currentTemp
-        // heatingMaxTH = heatingMinTH + maxTemperatureCycleDelta - correctionTemp
-      } else {
-        // heatingMinTH = heatingMin
-        // heatingMaxTH = heatingMax
-      }
-
-      // COOLING cold start set max to current temp is higher than allowed max temp
-      // if (currentTemp > coolingMax) {
-      //   coolingMaxTH = currentTemp
-      //   coolingMinTH = coolingMaxTH - maxTemperatureCycleDelta + correctionTemp
-      // } else {
-      //   coolingMinTH = coolingMin
-      //   coolingMaxTH = coolingMax
-      // }
-    }
+    // COOL shares the HEAT band verbatim: no cooling hardware is installed
+    // (issue #178) and the old getter repeated the identical formula for both.
+    const heatingMax = heatingMaxC(this.TargetTemperature)
+    const heatingMin = heatingMinC(this.TargetTemperature)
+    const coolingMax = heatingMax
+    const coolingMin = heatingMin
 
     return {
-      heatingMax, // : heatingMaxTH,
-      heatingMin, // : heatingMinTH,
+      heatingMax,
+      heatingMin,
       coolingMax,
       coolingMin,
       deltaMax: {

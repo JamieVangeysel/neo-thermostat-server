@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const moduleUnderTest = await import('../src/services/thermal-response-poc.ts').catch(() => null)
+const moduleUnderTest = await import('./support/thermal-transition-batch.ts').catch(() => null)
 
 const series = () => {
   const start = Date.UTC(2026, 0, 1, 0, 0, 0)
