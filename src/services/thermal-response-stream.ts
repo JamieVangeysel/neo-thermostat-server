@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import type { ThermalTransitionKind, ThermalTransitionOptions, ThermalTransitionResponse, ThermalTransitionSample } from './thermal-transition.ts'
-import { parseThermostatCsvColumns, parseThermostatCsvRow } from './thermostat-csv.ts'
+import { parseThermostatCsvColumns, parseThermostatCsvRow, normalizeCsvLine } from './thermostat-csv.ts'
 import type { ThermostatCsvColumns } from './thermostat-csv.ts'
 
 export const MAX_STORED_THERMAL_RESPONSES = 10_000
@@ -270,7 +270,7 @@ export async function analyzeThermostatCsvLines(
   let historyEndAtMs: number | null = null
 
   for await (const rawLine of lines) {
-    const line = rawLine.replace(/^\uFEFF/, '').replace(/\u0000/g, '').trim()
+    const line = normalizeCsvLine(rawLine)
     if (line === '') continue
     if (!columns) {
       columns = parseThermostatCsvColumns(line)
