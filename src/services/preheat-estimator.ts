@@ -30,6 +30,63 @@ export function existingHeatingMinC(targetTemperatureC: number): number {
   return heatingMinC(targetTemperatureC)
 }
 
+// ---------------------------------------------------------------------------
+// Control-path resolution (issue #208)
+// ---------------------------------------------------------------------------
+
+export interface PreheatTriggerDecision {
+  /** HeatIndex at/below which the control path requests heat this cycle (°C). */
+  triggerC: number
+  /** Which threshold produced `triggerC`. */
+  source: 'baseline' | 'preheat'
+}
+
+/**
+ * The single decision rule the control path applies: the preheat trigger may
+ * only ever be HIGHER than the existing heating minimum (request heat earlier,
+ * never later) and never at/above the target. When preheat is disabled, the
+ * estimate is not ready, or the computed trigger does not exceed the baseline,
+ * this returns the unchanged existing behavior — a no-op guarantee for every
+ * configuration where preheat cannot contribute.
+ */
+export function resolvePreheatTrigger(options: {
+  enabled: boolean
+  estimate: PreheatEstimate | null
+  baselineHeatingMinC: number
+  targetHeatIndexC: number
+}): PreheatTriggerDecision {
+  const { enabled, estimate, baselineHeatingMinC, targetHeatIndexC } = options
+  if (!enabled || !estimate || !estimate.ready || !Number.isFinite(estimate.preheatTriggerC)) {
+    return { triggerC: baselineHeatingMinC, source: 'baseline' }
+  }
+  const clamped = Math.min(
+    Math.max(estimate.preheatTriggerC, baselineHeatingMinC),
+    targetHeatIndexC
+  )
+  if (clamped <= baselineHeatingMinC) return { triggerC: baselineHeatingMinC, source: 'baseline' }
+  return { triggerC: clamped, source: 'preheat' }
+}
+
+/** Compact snapshot of the preheat control assist, published in the shadow transcript. */
+export interface PreheatControlStatus {
+  enabled: boolean
+  usedByControlPath: true
+  ready: boolean
+  reason: string
+  baselineHeatingMinC: number
+  activeTriggerC: number
+  activeSource: 'baseline' | 'preheat'
+  preheatTriggerC: number | null
+  heatingLeadMinutes: number | null
+  advanceC: number | null
+  coolingRateCPerHour: number | null
+  heatUpRateCPerHour: number | null
+  matchedCoolingSegments: number | null
+  matchedHeatingSegments: number | null
+  historyEndAt: string | null
+  estimateBuiltAt: string | null
+}
+
 export interface PreheatInput {
   history: PreheatSample[]
   current: Pick<PreheatSample, 'heatIndexC' | 'outdoorTempC' | 'heatingOn'>

@@ -83,11 +83,31 @@ export interface IComfortConfig {
   co2AdvisoryPpm?: number
 }
 
+/**
+ * Preheat control assist (issue #208). Absent or `enabled: false` keeps the
+ * thermostat's original threshold behavior unchanged.
+ */
+export interface IPreheatConfig {
+  /** Allow the estimator to raise the heat-ON request above the baseline trigger. */
+  enabled?: boolean
+  /** Days of history the estimator may consider (default 14). */
+  historyWindowDays?: number
+  /** How often the CSV history is re-read for the estimator, minutes (default 15). */
+  refreshEveryMinutes?: number
+  /** Max °C the heat-ON trigger may be raised above baseline (estimator default 0.6). */
+  maxAdvanceC?: number
+  /** Max recovery lead in minutes the control path acts on (estimator default 120). */
+  maxLeadMinutes?: number
+  /** Outdoor temperature match window for history segments, °C (estimator default 5). */
+  outdoorMatchRangeC?: number
+}
+
 export interface IThermostatInstanceConfig {
   name?: string
   sensor?: ISensorConfig
   comfort?: IComfortConfig
   mqtt?: IThermostatMqtt
+  preheat?: IPreheatConfig
   thermostatState: ThermostatState
   switches: IRelaisSwitch[]
 }
