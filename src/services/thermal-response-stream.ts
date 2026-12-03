@@ -1,6 +1,8 @@
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { ThermalTransitionKind, ThermalTransitionOptions, ThermalTransitionResponse, ThermalTransitionSample } from './thermal-response-poc'
+import type { ThermalTransitionKind, ThermalTransitionOptions, ThermalTransitionResponse, ThermalTransitionSample } from './thermal-transition.ts'
+import { parseThermostatCsvColumns, parseThermostatCsvRow } from './thermostat-csv.ts'
+import type { ThermostatCsvColumns } from './thermostat-csv.ts'
 
 export const MAX_STORED_THERMAL_RESPONSES = 10_000
 
@@ -262,7 +264,7 @@ export async function analyzeThermostatCsvLines(
   const maxStoredResponses = Math.max(0, Math.floor(profileOptions.maxStoredResponses ?? MAX_STORED_THERMAL_RESPONSES))
   const responseRing: ThermalTransitionResponse[] = []
   let responseRingIndex = 0
-  let columns: CsvColumns | null = null
+  let columns: ThermostatCsvColumns | null = null
   let sampleCount = 0
   let historyStartAtMs: number | null = null
   let historyEndAtMs: number | null = null
@@ -271,10 +273,10 @@ export async function analyzeThermostatCsvLines(
     const line = rawLine.replace(/^\uFEFF/, '').replace(/\u0000/g, '').trim()
     if (line === '') continue
     if (!columns) {
-      columns = parseColumns(line)
+      columns = parseThermostatCsvColumns(line)
       continue
     }
-    const sample = parseLine(line, columns, cutoffMs)
+    const sample = parseThermostatCsvRow(line, columns, cutoffMs)
     if (!sample) continue
     sampleCount++
     if (historyStartAtMs === null) historyStartAtMs = sample.timestampMs
@@ -317,60 +319,6 @@ export async function analyzeThermostatCsvFile(
     lines.close()
     input.destroy()
   }
-}
-
-interface CsvColumns {
-  date: number
-  state: number
-  targetState: number
-  rawTemperature: number
-  target: number
-  outdoor: number
-  heatIndex: number
-}
-
-function parseColumns(line: string): CsvColumns {
-  const headers = line.split(',').map(header => header.trim().toLowerCase())
-  const columns: CsvColumns = {
-    date: headers.indexOf('date'),
-    state: headers.indexOf('state'),
-    targetState: headers.indexOf('target-state'),
-    rawTemperature: headers.indexOf('temperature'),
-    target: headers.indexOf('target-temperature'),
-    outdoor: headers.indexOf('outside-temperature'),
-    heatIndex: headers.indexOf('heat-index')
-  }
-  if (Object.values(columns).some(index => index < 0)) {
-    throw new Error('CSV must contain date,state,target-state,temperature,target-temperature,outside-temperature,heat-index columns')
-  }
-  return columns
-}
-
-function parseLine(line: string, columns: CsvColumns, cutoffMs: number): ThermalTransitionSample | undefined {
-  const cells = line.split(',')
-  if (cells.length <= Math.max(...Object.values(columns))) return undefined
-  const timestampMs = Date.parse(cells[columns.date].trim().replace(' ', 'T'))
-  if (!Number.isFinite(timestampMs) || timestampMs < cutoffMs) return undefined
-  const state = parseFiniteNumber(cells[columns.state])
-  const targetState = parseFiniteNumber(cells[columns.targetState])
-  if ((state !== 0 && state !== 1) || targetState !== 1) return undefined
-  const rawTemperatureC = parseFiniteNumber(cells[columns.rawTemperature])
-  const targetTemperatureC = parseFiniteNumber(cells[columns.target])
-  const outdoorTempC = parseFiniteNumber(cells[columns.outdoor])
-  const heatIndexC = parseFiniteNumber(cells[columns.heatIndex])
-  if (![rawTemperatureC, targetTemperatureC, outdoorTempC, heatIndexC].every(Number.isFinite)) return undefined
-  return {
-    timestampMs,
-    heatIndexC,
-    rawTemperatureC,
-    outdoorTempC,
-    targetTemperatureC,
-    heatingOn: state === 1
-  }
-}
-
-function parseFiniteNumber(value: string): number {
-  return value.trim() === '' ? Number.NaN : Number(value)
 }
 
 function createPhase(sample: ThermalTransitionSample, transition?: ThermalTransitionKind): PhaseState {

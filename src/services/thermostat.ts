@@ -4,7 +4,8 @@ import { FileSystem } from './filesystem'
 import { OpenWeatherMapResponse, WeatherInfoService } from './weather-info'
 import { isCoolType, isHeatType, IThermostatInstanceConfig, SwitchTypeEnum } from './config'
 import { connect, MqttClient } from 'mqtt'
-import type { ThermalTransitionResponse, ThermalTransitionSample } from './thermal-response-poc'
+import type { ThermalTransitionResponse, ThermalTransitionSample } from './thermal-transition'
+import { heatingMaxC, heatingMinC } from './temperature-thresholds'
 import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponseAccumulator } from './thermal-response-stream'
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
 import type { TemperatureHistorySample } from './temperature-history'
@@ -694,18 +695,7 @@ export class Thermostat {
           this.platform.logger.error('Thermostat.handleHeatState() -- Error while turning off the heater, try again next cycle.')
           this.retries++
         }
-      } // else if (currentTemp <= this.TargetTemperature) {
-      // tslint:disable-next-line: max-line-length
-      //   this.platform.logger.debug('Thermostat.handleHeatState() -- turn on heating since current temperature is below the target temperature')
-      //   try {
-      //     this.relais.activate(SwitchTypeEnum.HEAT)
-      //     this.state.currentHeatingCoolingState = HeatingCoolingStateEnum.HEAT
-      //     this.retries = 0
-      //   } catch {
-      //     this.platform.logger.error('Thermostat.handleHeatState() -- Error while turning off the heater, try again next cycle.')
-      //     this.retries++
-      //   }
-      // }
+      }
     }
 
     this.platform.logger.debug('Thermostat.handleHeatState() -- end')
@@ -774,8 +764,7 @@ export class Thermostat {
     // const minFloorTemp = 19
     // const maxFloorTemp = 29
     // Maximum temperature delta during cycling temperature when cycle in 15minutes, otherwise use ramp stats
-    const maxTemperatureCycleDelta = 1.1
-    const correctionTemp = maxTemperatureCycleDelta / 4
+    // (maxTemperatureCycleDelta/correctionTemp now live in temperature-thresholds.ts)
     // Temperature drift(ramp) max during warming up or cooling down.
     const maxQuarterTemperatureDelta = 1.1
     const maxHalfHourTemperatureDelta = 1.7
@@ -810,12 +799,17 @@ export class Thermostat {
     // calculate min and max HEAT and COOL thresholds based on target temperature.
     // Later we will add integrations with outside temperature, humidity and history
     // cool down and warm up periods and future weather forecast
+    // The band formula itself lives in temperature-thresholds.ts (heatingMinC/
+    // heatingMaxC, i.e. target ∓ the 1.1°C cycle-delta correction), shared with
+    // the preheat estimator (issue #208) so the two can no longer drift apart.
+    const heatingMax = heatingMaxC(this.TargetTemperature)
+    const heatingMin = heatingMinC(this.TargetTemperature)
+    // COOL shares the HEAT band verbatim: no cooling hardware is installed
+    // (issue #178) and the old getter repeated the identical formula for both.
+    const coolingMax = heatingMax
+    const coolingMin = heatingMin
 
     // calculate dynamic heating and colling min and max based on delta's
-    const heatingMax = this.TargetTemperature + (maxTemperatureCycleDelta / 2) - (correctionTemp / 2)
-    const heatingMin = this.TargetTemperature - (maxTemperatureCycleDelta / 2) + correctionTemp
-    const coolingMax = this.TargetTemperature + (maxTemperatureCycleDelta / 2) - (correctionTemp / 2)
-    const coolingMin = this.TargetTemperature - (maxTemperatureCycleDelta / 2) + correctionTemp
 
     // let heatingMinTH = 0
     // let heatingMaxTH = 0

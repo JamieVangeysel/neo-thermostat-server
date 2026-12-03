@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const batch = await import('../src/services/thermal-response-poc.ts').catch(() => null)
-const csvParser = await import('../src/services/preheat-poc.ts').catch(() => null)
+const batch = await import('./support/thermal-transition-batch.ts').catch(() => null)
+const csvParser = await import('../src/services/thermostat-csv.ts').catch(() => null)
 const stream = await import('../src/services/thermal-response-stream.ts').catch(() => null)
 
 const start = Date.UTC(2026, 0, 1, 0, 0, 0)

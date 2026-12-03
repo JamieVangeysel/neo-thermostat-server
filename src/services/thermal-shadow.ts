@@ -1,4 +1,4 @@
-import type { ThermalTransitionResponse } from './thermal-response-poc'
+import type { ThermalTransitionResponse } from './thermal-transition'
 
 export type ShadowAction =
   | 'SHADOW_WOULD_START_HEAT'
