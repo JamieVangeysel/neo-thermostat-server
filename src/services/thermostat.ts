@@ -5,6 +5,9 @@ import { OpenWeatherMapResponse, WeatherInfoService } from './weather-info'
 import { isCoolType, isHeatType, IThermostatInstanceConfig, SwitchTypeEnum } from './config'
 import { connect, MqttClient } from 'mqtt'
 import type { ThermalTransitionResponse, ThermalTransitionSample } from './thermal-transition'
+import { estimatePreheat, resolvePreheatTrigger } from './preheat-estimator'
+import type { PreheatControlStatus, PreheatEstimate } from './preheat-estimator'
+import { readThermostatCsvHistory } from './thermostat-csv'
 import { heatingMaxC, heatingMinC } from './temperature-thresholds'
 import { analyzeThermostatCsvFile, MAX_STORED_THERMAL_RESPONSES, ThermalResponseAccumulator } from './thermal-response-stream'
 import { appendBoundedTemperatureSample, isTemperatureHistoryPersistDue } from './temperature-history'
@@ -22,6 +25,10 @@ import {
 
 /** Minimum interval between runtime-state file writes to the state service. */
 const STATE_PERSIST_THROTTLE_MS = 2_000
+const DEFAULT_PREHEAT_HISTORY_WINDOW_DAYS = 14
+const DEFAULT_PREHEAT_REFRESH_MINUTES = 15
+const PREHEAT_HISTORY_SAMPLE_LIMIT = 20_000
+const PREHEAT_ESTIMATE_MIN_INTERVAL_MS = 5 * 60_000
 
 export class Thermostat {
   private readonly platform: Platform
@@ -40,6 +47,15 @@ export class Thermostat {
   private lastSampledAtMs?: number
   private sensorWatchdog?: NodeJS.Timeout
   private shadowProfileRefreshTimer?: NodeJS.Timeout
+  private preheatHistory: ThermalTransitionSample[] = []
+  private preheatHistoryStartAtMs: number | null = null
+  private preheatHistoryEndAtMs: number | null = null
+  private preheatEstimate: PreheatEstimate | null = null
+  private preheatEstimateAtMs = 0
+  private preheatEstimateBuiltAtMs: number | null = null
+  private preheatRefreshInProgress = false
+  private preheatRecomputeInFlight = false
+  private preheatHistoryRefreshTimer?: NodeJS.Timeout
   private lastStatePersistAtMs = 0
   private shadowResponses: ThermalTransitionResponse[] = []
   private shadowResponseBufferIndex = 0
@@ -118,6 +134,14 @@ export class Thermostat {
     }, 24 * 60 * 60 * 1000)
     this.shadowProfileRefreshTimer.unref()
 
+    if (this.instance.preheat?.enabled) {
+      void this.refreshPreheatHistory(logPath)
+      this.preheatHistoryRefreshTimer = setInterval(() => {
+        void this.refreshPreheatHistory(logPath)
+      }, (this.instance.preheat.refreshEveryMinutes ?? DEFAULT_PREHEAT_REFRESH_MINUTES) * 60 * 1000)
+      this.preheatHistoryRefreshTimer.unref()
+    }
+
     this.weatherInfo = new WeatherInfoService(this.platform)
     this.weatherInfo.on('error', err => this.platform.logger.error('Weather update failed', err))
     this.weatherInfo.on('forecast', async (forecast: OpenWeatherMapResponse) => {
@@ -130,6 +154,7 @@ export class Thermostat {
         this.platform.logger.debug('Outside heat index:', this.calculateHeatIndex(forecast.main.temp, forecast.main.humidity))
         this.platform.logger.debug('Outside wind chill factor:', this.calculateWindChillFactor(forecast.main.temp, forecast.wind.speed))
         void this.publishShadowTranscript(true)
+        void this.recomputePreheatEstimate()
       } catch (error) {
         this.platform.logger.error('Thermostat forecast handler failed; skipping this forecast update', error)
       }
@@ -294,6 +319,132 @@ export class Thermostat {
     this.shadowResponseBufferIndex = (this.shadowResponseBufferIndex + 1) % MAX_STORED_THERMAL_RESPONSES
   }
 
+  /**
+   * Re-read the CSV data log for the preheat estimator (issue #208). Only
+   * runs when `preheat.enabled`; failures keep the previous history so a
+   * transient file error never degrades control below baseline behavior.
+   */
+  private async refreshPreheatHistory(logPath: string): Promise<void> {
+    const preheat = this.instance.preheat
+    if (!preheat?.enabled || this.preheatRefreshInProgress) return
+    this.preheatRefreshInProgress = true
+    try {
+      if (!(await this.fs.exists(logPath))) return
+      const windowDays = preheat.historyWindowDays ?? DEFAULT_PREHEAT_HISTORY_WINDOW_DAYS
+      const result = await readThermostatCsvHistory(logPath, {
+        cutoffMs: Date.now() - windowDays * 24 * 60 * 60 * 1000,
+        limit: PREHEAT_HISTORY_SAMPLE_LIMIT
+      })
+      if (result.samples.length > 0) {
+        this.preheatHistory = result.samples
+        this.preheatHistoryStartAtMs = result.startAtMs
+        this.preheatHistoryEndAtMs = result.endAtMs
+        this.platform.logger.info('Thermostat.refreshPreheatHistory() -- preheat history refreshed', {
+          retained: result.samples.length,
+          parsed: result.sampleCount,
+          truncated: result.truncated,
+          windowDays
+        })
+      }
+      await this.recomputePreheatEstimate()
+    } catch (error) {
+      this.platform.logger.warn('Thermostat.refreshPreheatHistory() -- failed; keeping previous preheat history', error)
+    } finally {
+      this.preheatRefreshInProgress = false
+    }
+  }
+
+  /**
+   * Recompute the preheat estimate from the loaded history. Never throws:
+   * an unready or failed estimate resolves the control trigger to the
+   * baseline, i.e. the original thermostat behavior.
+   */
+  private async recomputePreheatEstimate(): Promise<void> {
+    const preheat = this.instance.preheat
+    if (!preheat?.enabled || this.preheatRecomputeInFlight) return
+    if (this.preheatHistory.length === 0) return
+    const outdoorTempC = this.currentForecast?.main?.temp
+    if (!Number.isFinite(outdoorTempC)) return
+    this.preheatRecomputeInFlight = true
+    try {
+      const estimate = estimatePreheat({
+        history: this.preheatHistory,
+        current: {
+          heatIndexC: this.HeatIndex,
+          outdoorTempC,
+          heatingOn: this.state.currentHeatingCoolingState === HeatingCoolingStateEnum.HEAT
+        },
+        targetHeatIndexC: this.TargetTemperature,
+        baselineHeatingMinC: this.thresholds.heatingMin,
+        outdoorMatchRangeC: preheat.outdoorMatchRangeC,
+        maxAdvanceC: preheat.maxAdvanceC,
+        maxLeadMinutes: preheat.maxLeadMinutes
+      })
+      const changed = (estimate.ready !== (this.preheatEstimate?.ready ?? false)) ||
+        (estimate.preheatTriggerC !== this.preheatEstimate?.preheatTriggerC)
+      this.preheatEstimate = estimate
+      this.preheatEstimateAtMs = Date.now()
+      if (estimate.ready) this.preheatEstimateBuiltAtMs = Date.now()
+      if (changed) {
+        this.platform.logger.info('Thermostat.recomputePreheatEstimate() -- preheat estimate updated', {
+          ready: estimate.ready,
+          reason: estimate.reason ?? null,
+          preheatTriggerC: estimate.preheatTriggerC,
+          baselineTriggerC: estimate.baselineTriggerC,
+          advanceC: estimate.advanceC,
+          heatingLeadMinutes: estimate.heatingLeadMinutes,
+          coolingRateCPerHour: estimate.coolingRateCPerHour,
+          heatUpRateCPerHour: estimate.heatUpRateCPerHour,
+          matchedCoolingSegments: estimate.matchedCoolingSegments,
+          matchedHeatingSegments: estimate.matchedHeatingSegments
+        })
+      }
+    } catch (error) {
+      this.platform.logger.warn('Thermostat.recomputePreheatEstimate() -- failed; keeping previous estimate', error)
+      this.preheatEstimateAtMs = Date.now()
+    } finally {
+      this.preheatRecomputeInFlight = false
+    }
+  }
+
+  /** Throttled background refresh so a hot control cycle never blocks on estimation. */
+  private ensurePreheatEstimateFresh(): void {
+    if (!this.instance.preheat?.enabled || this.preheatHistory.length === 0) return
+    if (this.preheatRecomputeInFlight) return
+    if (Date.now() - this.preheatEstimateAtMs < PREHEAT_ESTIMATE_MIN_INTERVAL_MS) return
+    void this.recomputePreheatEstimate()
+  }
+
+  /** Snapshot for the shadow transcript; null when preheat is not configured. */
+  private preheatControlSnapshot(baselineHeatingMinC: number): PreheatControlStatus | null {
+    if (!this.instance.preheat?.enabled) return null
+    const decision = resolvePreheatTrigger({
+      enabled: true,
+      estimate: this.preheatEstimate,
+      baselineHeatingMinC,
+      targetHeatIndexC: this.TargetTemperature
+    })
+    const estimate = this.preheatEstimate
+    return {
+      enabled: true,
+      usedByControlPath: true,
+      ready: estimate?.ready ?? false,
+      reason: estimate?.reason ?? 'No preheat history loaded yet.',
+      baselineHeatingMinC,
+      activeTriggerC: decision.triggerC,
+      activeSource: decision.source,
+      preheatTriggerC: estimate?.ready ? estimate.preheatTriggerC : null,
+      heatingLeadMinutes: estimate?.ready ? estimate.heatingLeadMinutes : null,
+      advanceC: estimate?.ready ? estimate.advanceC : null,
+      coolingRateCPerHour: estimate?.coolingRateCPerHour ?? null,
+      heatUpRateCPerHour: estimate?.heatUpRateCPerHour ?? null,
+      matchedCoolingSegments: estimate?.matchedCoolingSegments ?? null,
+      matchedHeatingSegments: estimate?.matchedHeatingSegments ?? null,
+      historyEndAt: this.preheatHistoryEndAtMs === null ? null : new Date(this.preheatHistoryEndAtMs).toISOString(),
+      estimateBuiltAt: this.preheatEstimateBuiltAtMs === null ? null : new Date(this.preheatEstimateBuiltAtMs).toISOString()
+    }
+  }
+
   private async publishShadowTranscript(force: boolean = false, lifecycle?: 'starting' | 'running' | 'stopping' | 'stopped'): Promise<void> {
     try {
       const statusTopic = resolveThermostatStatusTopic(this.instance)
@@ -331,7 +482,8 @@ export class Thermostat {
         historyEndAt: this.shadowHistoryEndAt,
         currentPhase: this.shadowAccumulator.currentPhaseSummary(now, this.HeatIndex, this.CurrentTemperature),
         mqttReportedRelays: this.relais.mqttReportedRelays,
-        errorStatus: this.ErrorStatus
+        errorStatus: this.ErrorStatus,
+        preheatControl: this.preheatControlSnapshot(thresholds.heatingMin)
       })
       const signature = JSON.stringify({
         lifecycle: transcript.lifecycle,
@@ -342,6 +494,8 @@ export class Thermostat {
         shadowAction: transcript.shadowAction,
         thresholds: transcript.thresholds.shadow,
         profileReady: transcript.profile.ready,
+        preheatSource: transcript.preheat?.activeSource ?? null,
+        preheatReady: transcript.preheat?.ready ?? null,
         error: this.ErrorStatus?.code ?? null
       })
       if (!force && signature === this.lastShadowDecisionSignature && now - this.lastShadowPublishedAtMs < 5 * 60_000) return
@@ -481,8 +635,10 @@ export class Thermostat {
     this.platform.logger.info(`Thermostat.stop() -- stopping instance '${this.instance_name}'`)
     if (this.sensorWatchdog) clearInterval(this.sensorWatchdog)
     if (this.shadowProfileRefreshTimer) clearInterval(this.shadowProfileRefreshTimer)
+    if (this.preheatHistoryRefreshTimer) clearInterval(this.preheatHistoryRefreshTimer)
     this.sensorWatchdog = undefined
     this.shadowProfileRefreshTimer = undefined
+    this.preheatHistoryRefreshTimer = undefined
     const sensorClient = this.sensorClient
     this.sensorClient = undefined
     if (sensorClient) await new Promise<void>(resolve => sensorClient.end(true, {}, () => resolve()))
@@ -684,9 +840,25 @@ export class Thermostat {
       }
       // check if temperature has drifted below an acceptable temperature.
       this.platform.logger.debug('Thermostat.handleHeatState() -- Check if temperature has drifted below an acceptable temperature range')
-      if (currentTemp <= this.thresholds.heatingMin) {
-        // tslint:disable-next-line: max-line-length
-        this.platform.logger.debug('Thermostat.handleHeatState() -- turn on heating since min target has been reached, don\'t change target')
+      const preheatDecision = resolvePreheatTrigger({
+        enabled: this.instance.preheat?.enabled ?? false,
+        estimate: this.preheatEstimate,
+        baselineHeatingMinC: this.thresholds.heatingMin,
+        targetHeatIndexC: this.TargetTemperature
+      })
+      void this.ensurePreheatEstimateFresh()
+      if (currentTemp <= preheatDecision.triggerC) {
+        if (preheatDecision.source === 'preheat') {
+          this.platform.logger.info(
+            'Thermostat.handleHeatState() -- preheat assist requests heat early: ' +
+            `trigger=${preheatDecision.triggerC.toFixed(2)}°C HeatIndex (baseline ${this.thresholds.heatingMin.toFixed(2)}°C), ` +
+            `lead ${this.preheatEstimate?.heatingLeadMinutes ?? 0}min, ` +
+            `cooling ${this.preheatEstimate?.coolingRateCPerHour.toFixed(3)}°C/h, ` +
+            `recovery ${this.preheatEstimate?.heatUpRateCPerHour.toFixed(3)}°C/h`)
+        } else {
+          // tslint:disable-next-line: max-line-length
+          this.platform.logger.debug('Thermostat.handleHeatState() -- turn on heating since min target has been reached, don\'t change target')
+        }
         try {
           await this.relais.activate(SwitchTypeEnum.HEAT)
           this.state.currentHeatingCoolingState = HeatingCoolingStateEnum.HEAT
