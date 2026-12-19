@@ -1,43 +1,18 @@
-export interface ThermalTransitionSample {
-  timestampMs: number
-  heatIndexC: number
-  rawTemperatureC?: number
-  outdoorTempC: number
-  targetTemperatureC: number
-  heatingOn: boolean
-}
+import type { ThermalTransitionKind, ThermalTransitionOptions, ThermalTransitionResponse, ThermalTransitionSample } from '../../src/services/thermal-transition.ts'
 
-export type ThermalTransitionKind = 'HEAT_ON' | 'HEAT_OFF'
-
-export interface ThermalTransitionResponse {
-  transition: ThermalTransitionKind
-  transitionAtMs: number
-  initialHeatIndexC: number
-  initialRawTemperatureC: number | null
-  extremeAtMs: number
-  extremeHeatIndexC: number
-  extremeRawAtMs: number | null
-  extremeRawTemperatureC: number | null
-  deltaHeatIndexC: number
-  deltaRawTemperatureC: number | null
-  timeToExtremeMinutes: number
-  /** Null when the expected rebound/decay was not observed before the next state change. */
-  responseLagMinutes: number | null
-  reversalConfirmed: boolean
-  censored: boolean
-  reversalConfirmedAtMs: number | null
-  outdoorTempC: number
-  targetTemperatureC: number
-  phaseDurationMinutes: number
-  sampleCount: number
-}
-
-export interface ThermalTransitionOptions {
-  binMinutes?: number
-  reversalThresholdC?: number
-  confirmationBins?: number
-  maxSampleGapMinutes?: number
-}
+/**
+ * Offline batch thermal-transition analyzer.
+ *
+ * NOT shipped: this lives under `tests/support/` on purpose. The thermostat
+ * runtime uses the streaming accumulator (`thermal-response-stream.ts`); this
+ * batch implementation survives only as the cross-check oracle the streaming
+ * tests assert equality against. It used to sit in `src/services/` as
+ * `thermal-response-poc.ts`, where it was runtime-dead bulk.
+ *
+ * Measure room-temperature coast after each heating-state transition.
+ * HEAT_ON looks for continued cooling followed by a sustained rebound;
+ * HEAT_OFF looks for residual warming followed by sustained cooling.
+ */
 
 interface Phase {
   samples: ThermalTransitionSample[]
@@ -52,12 +27,6 @@ interface TemperatureBin {
   targetTemperatureC: number
 }
 
-/**
- * Measure room-temperature coast after each heating-state transition.
- * HEAT_ON looks for continued cooling followed by a sustained rebound;
- * HEAT_OFF looks for residual warming followed by sustained cooling.
- * This is a deterministic analysis helper and never controls hardware.
- */
 export function analyzeThermalTransitions(
   samples: ThermalTransitionSample[],
   options: ThermalTransitionOptions = {}

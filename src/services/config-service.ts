@@ -158,6 +158,26 @@ export function validateConfig(value: unknown): asserts value is IConfigV3 {
         throw new Error(`Invalid config: '${comfortPrefix}.co2AdvisoryPpm' must be a positive integer`)
       }
     }
+    if (instance.preheat !== undefined) {
+      const preheatPrefix = `${prefix}.preheat`
+      if (!isRecord(instance.preheat)) throw new Error(`Invalid config: '${preheatPrefix}' must be an object`)
+      if (instance.preheat.enabled !== undefined && typeof instance.preheat.enabled !== 'boolean') {
+        throw new Error(`Invalid config: '${preheatPrefix}.enabled' must be a boolean`)
+      }
+      const boundedNumbers: Array<[keyof typeof instance.preheat, number, number]> = [
+        ['historyWindowDays', 1, 365],
+        ['refreshEveryMinutes', 1, 1440],
+        ['maxAdvanceC', 0, 1.5],
+        ['maxLeadMinutes', 1, 240],
+        ['outdoorMatchRangeC', 0.5, 15]
+      ]
+      for (const [field, min, max] of boundedNumbers) {
+        const value = instance.preheat[field]
+        if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)) {
+          throw new Error(`Invalid config: '${preheatPrefix}.${field}' must be a finite number ${min}..${max}`)
+        }
+      }
+    }
     if (instance.mqtt !== undefined) {
       const mqttPrefix = `${prefix}.mqtt`
       if (!isRecord(instance.mqtt)) throw new Error(`Invalid config: '${mqttPrefix}' must be an object`)

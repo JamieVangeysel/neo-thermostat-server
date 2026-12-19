@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { syntheticPreheatSamples } from './fixtures/preheat-synthetic.mjs'
 
-const preheatModule = await import('../src/services/preheat-poc.ts').catch(() => null)
+const preheatModule = await import('../src/services/preheat-estimator.ts').catch(() => null)
 
 test('cold-weather sample predicts heat before the existing lower trigger', () => {
   assert.ok(preheatModule, 'preheat POC module should exist')
