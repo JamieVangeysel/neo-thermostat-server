@@ -1,4 +1,5 @@
 import type { ThermalTransitionResponse } from './thermal-transition'
+import type { PreheatControlStatus } from './preheat-estimator'
 
 export type ShadowAction =
   | 'SHADOW_WOULD_START_HEAT'
@@ -45,6 +46,12 @@ export interface ShadowDecisionInput {
   mqttReportedRelays?: { pinIndex: number; type: string; state: 'ON' | 'OFF' | 'UNKNOWN'; reportedAt?: string }[]
   errorStatus?: unknown
   minimumCases?: number
+  /**
+   * Live preheat control assist (issue #208). This block DESCRIBES what the
+   * control path is acting on; it is separate from the shadow comparison,
+   * which remains advisory.
+   */
+  preheatControl?: PreheatControlStatus | null
 }
 
 interface ResponseStats {
@@ -116,8 +123,11 @@ export function buildShadowTranscript(input: ShadowDecisionInput): Record<string
     `MQTT-reported relay states: ${JSON.stringify(input.mqttReportedRelays ?? [])}; these are broker reports, not independent pump/physical feedback.`,
     `Historical ${band} profile: HEAT_ON confirmed=${heatOn.confirmed}/${heatOn.cases}, p90 post-switch drop=${formatMetric(heatOn.p90AdverseDriftC)}°C, p90 response lag=${formatMetric(heatOn.p90LagMinutes)}min; HEAT_OFF confirmed=${heatOff.confirmed}/${heatOff.cases}, p90 residual rise=${formatMetric(heatOff.p90AdverseDriftC)}°C, p90 response lag=${formatMetric(heatOff.p90LagMinutes)}min.`,
     `Shadow thresholds: HEAT ON at/below ${fixed(shadowOnC)}°C (uncapped=${fixed(proposedOnUncappedC)}°C); HEAT OFF at/above ${fixed(shadowOffC)}°C (uncapped=${fixed(proposedOffC)}°C); profileReady=${usableProfile}; thresholdOrderValid=${thresholdsCompatible}.`,
+    `Preheat control assist: ${input.preheatControl
+      ? `enabled=${input.preheatControl.enabled}; source=${input.preheatControl.activeSource}; active HEAT ON trigger=${fixed(input.preheatControl.activeTriggerC)}°C; baseline=${fixed(input.preheatControl.baselineHeatingMinC)}°C; ready=${input.preheatControl.ready}${input.preheatControl.preheatTriggerC === null ? '' : `; estimator trigger=${fixed(input.preheatControl.preheatTriggerC)}°C`}${input.preheatControl.heatingLeadMinutes === null ? '' : `; lead=${input.preheatControl.heatingLeadMinutes}min`}${input.preheatControl.reason ? `; ${input.preheatControl.reason}` : ''}.`
+      : 'not reported.'}`,
     `Evaluation: baseline=${baselineAction}; shadow=${shadowAction}; ${reason}`,
-    'Actuation: none. These values do not alter Thermostat.evaluateChanges() or publish relay commands.'
+    'Actuation: none — the shadow comparison above does not alter Thermostat.evaluateChanges() or publish relay commands; the live control assist, when enabled, is reported in the `preheat` block.'
   ]
 
   return {
@@ -162,6 +172,7 @@ export function buildShadowTranscript(input: ShadowDecisionInput): Record<string
     shadowAction,
     reason,
     actuation: 'none',
+    preheat: input.preheatControl ?? null,
     transcript
   }
 }

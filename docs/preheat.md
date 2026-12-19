@@ -2,7 +2,27 @@
 
 ## Status
 
-Implemented as [`src/services/preheat-estimator.ts`](../src/services/preheat-estimator.ts) — a pure, dependency-light estimator. It reads history and returns a suggestion; it never commands a relay itself. Whether the suggestion is acted on is decided by the thermostat control path, which is being wired up under [issue #208](https://github.com/JamieVangeysel/neo-thermostat-server/issues/208).
+**Wired into the control path** under [issue #208](https://github.com/JamieVangeysel/neo-thermostat-server/issues/208). The estimator itself (`src/services/preheat-estimator.ts`) stays a pure function; the thermostat (`src/services/thermostat.ts`) feeds it the last `historyWindowDays` (default 14) of its own CSV data log — re-read every `refreshEveryMinutes` (default 15) and on each forecast update — and applies the result at exactly one point: the heat-ON request gate in `handleHeatState()`, via `resolvePreheatTrigger()`.
+
+The applied trigger can only move UP: never below the existing `thresholds.heatingMin`, never at/above the target, and the estimate contributes only when `ready`. Disabled (config absent or `enabled: false`), history missing, weather unavailable, or estimate not ready ⇒ byte-for-byte the original threshold behavior. The live decision is published in the shadow transcript's `preheat` block on the thermostat status topic (`activeSource`, `activeTriggerC`, lead/rates) and logged at info level whenever heat is requested early.
+
+Enablement config (per instance):
+
+```json
+{
+  "name": "living-room",
+  "preheat": {
+    "enabled": true,
+    "historyWindowDays": 14,
+    "refreshEveryMinutes": 15,
+    "maxAdvanceC": 0.6,
+    "maxLeadMinutes": 120,
+    "outdoorMatchRangeC": 5
+  }
+}
+```
+
+All keys optional; validated at startup with the bounds in `IPreheatConfig`.
 
 This file previously described the estimator as an offline, read-only POC that must "never" reach control. That gate was superseded by issue #208 and the review on PR #210 (2026-12): shadow-only visibility was rejected as insufficient; the estimate must reach a control decision. The original POC module (`preheat-poc.ts`) and its demo script were retired in the refactor; the algorithm, its caveats, and its tests carried over. For the phase-by-phase analysis the live thermostat uses, see [`thermal-response.md`](thermal-response.md).
 

@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs'
+import { createInterface } from 'node:readline'
 import type { ThermalTransitionSample } from './thermal-transition'
 
 /**
@@ -92,6 +94,87 @@ export function parseThermostatCsv(csv: string): ThermalTransitionSample[] {
     if (sample) samples.push(sample)
   }
   return samples.sort((left, right) => left.timestampMs - right.timestampMs)
+}
+
+/**
+ * Normalize one raw CSV line: strip BOM/NUL artifacts and surrounding
+ * whitespace. Returns '' for lines that should be skipped entirely.
+ */
+export function normalizeCsvLine(rawLine: string): string {
+  return rawLine.replace(/^\uFEFF/, '').replace(/\u0000/g, '').trim()
+}
+
+/**
+ * Streaming history reader for the control path (issue #208): keeps only the
+ * most recent `limit` valid samples from the window in a ring buffer, so
+ * memory is bounded regardless of export size. Samples come back in
+ * chronological order.
+ */
+export interface ThermostatCsvHistoryResult {
+  samples: ThermalTransitionSample[]
+  /** Oldest retained sample (may be newer than the true window start if truncated). */
+  startAtMs: number | null
+  endAtMs: number | null
+  /** Valid rows parsed past the cutoff, including any dropped by `limit`. */
+  sampleCount: number
+  truncated: boolean
+}
+
+export async function readThermostatCsvHistory(
+  filePath: string,
+  options: { cutoffMs: number; limit?: number }
+): Promise<ThermostatCsvHistoryResult> {
+  const limit = Math.max(1, Math.floor(options.limit ?? 20_000))
+  const { cutoffMs } = options
+  const lines = createInterface({
+    input: createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity
+  })
+  let columns: ThermostatCsvColumns | null = null
+  const ring: ThermalTransitionSample[] = []
+  let ringIndex = 0
+  let sampleCount = 0
+  let startAtMs: number | null = null
+  let endAtMs: number | null = null
+  let truncated = false
+
+  for await (const rawLine of lines) {
+    const line = normalizeCsvLine(rawLine)
+    if (line === '') continue
+    if (!columns) {
+      columns = parseThermostatCsvColumns(line)
+      continue
+    }
+    const sample = parseThermostatCsvRow(line, columns, cutoffMs)
+    if (!sample) continue
+    sampleCount++
+    if (startAtMs === null || sample.timestampMs < startAtMs) startAtMs = sample.timestampMs
+    if (endAtMs === null || sample.timestampMs > endAtMs) endAtMs = sample.timestampMs
+    if (ring.length < limit) {
+      ring.push(sample)
+    } else {
+      truncated = true
+      if (sample.timestampMs >= ring[ringIndex].timestampMs) {
+        // CSV is chronological: the new sample is newer than the ring's oldest.
+        ring[ringIndex] = sample
+        ringIndex = (ringIndex + 1) % limit
+        if (startAtMs !== null && sample.timestampMs < startAtMs) startAtMs = sample.timestampMs
+      }
+    }
+  }
+  await lines.close()
+
+  const samples = ring.length < limit
+    ? ring
+    : [...ring.slice(ringIndex), ...ring.slice(0, ringIndex)]
+  const retained = samples[0]
+  return {
+    samples,
+    startAtMs: retained ? retained.timestampMs : null,
+    endAtMs,
+    sampleCount,
+    truncated
+  }
 }
 
 function parseFiniteNumber(value: string): number {
