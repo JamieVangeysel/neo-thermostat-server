@@ -7,7 +7,7 @@ const mod = await import('../src/services/http-listener.ts').catch(() => null)
 function makeFakeThermostat() {
   return {
     Name: 'living',
-    State: { targetTemperature: 20 },
+    State: { targetTemperature: 20, targetHeatingCoolingState: 1 },
     ErrorStatus: null,
     get HeatIndex() { return 20 },
     get CurrentRelativeHumidity() { return 50 },
@@ -15,7 +15,7 @@ function makeFakeThermostat() {
     get TargetHeatingCoolingState() { return 1 },
     get TargetTemperature() { return this.State.targetTemperature },
     set TargetTemperature(v) { this.State.targetTemperature = v },
-    set TargetHeatingCoolingState(v) { /* no-op for test */ },
+    set TargetHeatingCoolingState(v) { this.State.targetHeatingCoolingState = v },
     evaluateChanges() { return Promise.resolve() }
   }
 }
@@ -122,3 +122,77 @@ for (const path of ['/current-temperature', '/current-relative-humidity', '/targ
     }
   })
 }
+
+// Issue #216: POST inputs must be deserialised and validated before they can
+// reach the thermostat setters. Same contract the MQTT command path enforces.
+test('POST target-temperature deserialises a numeric string into a number', async () => {
+  const { listener, port } = await startListener()
+  try {
+    const res = await httpReq(port, '/living/target-temperature', 'POST', JSON.stringify({ value: '20.5' }))
+    assert.equal(res.status, 200)
+    const get = await httpReq(port, '/living/target-temperature', 'GET')
+    assert.match(get.body, /"value":20\.5/)
+    const stored = listener.platform.thermostats[0].State.targetTemperature
+    assert.equal(typeof stored, 'number', 'numeric string must be stored as a number')
+    assert.equal(stored, 20.5)
+  } finally {
+    await listener.close()
+  }
+})
+
+// Each of these previously reached TargetTemperature verbatim.
+for (const raw of ['{"value": 30}', '{"value": 4}', '{"value": null}', '{"value": {"a": 1}}', '{"value": true}', '{"value": ""}', '{"value": "warm"}', '{"value": [20]}', '{"value": 1e999}']) {
+  test(`POST target-temperature rejects ${raw} with 400 and keeps the setpoint unchanged`, async () => {
+    const { listener, port } = await startListener()
+    try {
+      const res = await httpReq(port, '/living/target-temperature', 'POST', raw)
+      assert.equal(res.status, 400)
+      const stored = listener.platform.thermostats[0].State.targetTemperature
+      assert.equal(stored, 20, `setpoint must be untouched after rejecting ${raw}`)
+      const after = await httpReq(port, '/living/target-temperature', 'GET')
+      assert.equal(after.status, 200)
+    } finally {
+      await listener.close()
+    }
+  })
+}
+
+for (const raw of ['{}', '[21]', '5', '"21"', 'not json', '']) {
+  test(`POST target-temperature rejects body ${JSON.stringify(raw)} with 400 (no 500, no error echo)`, async () => {
+    const { listener, port } = await startListener()
+    try {
+      const res = await httpReq(port, '/living/target-temperature', 'POST', raw)
+      assert.equal(res.status, 400)
+      assert.doesNotMatch(res.body, /stack|TypeError|undefined protocol error/i)
+      const after = await httpReq(port, '/living/target-temperature', 'GET')
+      assert.equal(after.status, 200)
+    } finally {
+      await listener.close()
+    }
+  })
+}
+
+test('POST target-state accepts mode names and 0..3, rejects everything else', async () => {
+  const { listener, port } = await startListener()
+  try {
+    const accepted = [
+      [JSON.stringify({ value: 'HEAT' }), 1],
+      [JSON.stringify({ value: 'off' }), 0],
+      [JSON.stringify({ value: 0 }), 0],
+      [JSON.stringify({ value: 3 }), 3]
+    ]
+    for (const [raw, expected] of accepted) {
+      const res = await httpReq(port, '/living/target-state', 'POST', raw)
+      assert.equal(res.status, 200, `${raw} must be accepted`)
+      assert.equal(listener.platform.thermostats[0].State.targetHeatingCoolingState, expected)
+    }
+    for (const raw of ['{"value": "BANANA"}', '{"value": 47}', '{"value": null}', '{"value": 1.5}', '{"value": 4}']) {
+      const before = listener.platform.thermostats[0].State.targetHeatingCoolingState
+      const res = await httpReq(port, '/living/target-state', 'POST', raw)
+      assert.equal(res.status, 400, `${raw} must be rejected`)
+      assert.equal(listener.platform.thermostats[0].State.targetHeatingCoolingState, before)
+    }
+  } finally {
+    await listener.close()
+  }
+})

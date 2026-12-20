@@ -117,6 +117,38 @@ function parseModeToken(token: string): number | null {
   return normalized in MODE_BY_NAME ? MODE_BY_NAME[normalized] : null
 }
 
+/**
+ * Boundary coercion for a setpoint arriving from a non-MQTT transport (the
+ * HTTP POST listener, issue #216). Mirrors the contract parseMqttCommand
+ * enforces for MQTT commands — finite number or numeric string, safe range —
+ * so every transport feeds the Thermostat setters the same validated values.
+ */
+export function toTargetTemperature(value: unknown): { ok: true; value: number } | { ok: false; reason: string } {
+  let numeric: number
+  if (typeof value === 'number') {
+    numeric = value
+  } else if (typeof value === 'string' && value.trim() !== '') {
+    numeric = Number(value)
+  } else {
+    return { ok: false, reason: `'value' must be a number in range ${TARGET_TEMPERATURE_MIN_C}..${TARGET_TEMPERATURE_MAX_C}` }
+  }
+  if (!Number.isFinite(numeric)) return { ok: false, reason: "'value' must be a finite number" }
+  const temperatureError = validateTargetTemperature(numeric)
+  if (temperatureError) return { ok: false, reason: temperatureError }
+  return { ok: true, value: numeric }
+}
+
+/** Boundary coercion for a target-mode input; same contract as the MQTT command path. */
+export function toTargetMode(value: unknown): { ok: true; value: number } | { ok: false; reason: string } {
+  if (typeof value === 'string') {
+    const mode = parseModeToken(value)
+    if (mode !== null) return { ok: true, value: mode }
+  } else if (typeof value === 'number' && Number.isInteger(value) && value >= MODE_OFF && value <= MODE_AUTO) {
+    return { ok: true, value }
+  }
+  return { ok: false, reason: "'value' must be OFF|HEAT|COOL|AUTO (string) or 0..3 (number)" }
+}
+
 function validateTargetTemperature(value: number): string | null {
   if (value < TARGET_TEMPERATURE_MIN_C || value > TARGET_TEMPERATURE_MAX_C) {
     return `'targetTemperature' must be in range ${TARGET_TEMPERATURE_MIN_C}..${TARGET_TEMPERATURE_MAX_C}`

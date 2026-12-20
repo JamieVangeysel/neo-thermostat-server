@@ -1,6 +1,7 @@
 import * as http from 'node:http'
 import type { Platform } from '../platform'
 import type { Thermostat } from './thermostat'
+import { toTargetMode, toTargetTemperature } from './mqtt-command.ts'
 
 /**
  * F5 DoS hardening (issue #190):
@@ -184,7 +185,7 @@ export class HttpListener {
             res.end(JSON.stringify({ error: 'thermostat instance not found' }))
             break
           }
-          this.applyBodyCappedPost(req, res, (value) => {
+          this.applyBodyCappedPost(req, res, toTargetTemperature, (value) => {
             thermostat.TargetTemperature = value
             this.platform.logger.debug('Set target temperature to: ' + value)
           })
@@ -229,7 +230,7 @@ export class HttpListener {
             res.end(JSON.stringify({ error: 'thermostat instance not found' }))
             break
           }
-          this.applyBodyCappedPost(req, res, (value) => {
+          this.applyBodyCappedPost(req, res, toTargetMode, (value) => {
             thermostat.TargetHeatingCoolingState = value
             this.platform.logger.debug('Set target state to: ' + value)
           })
@@ -305,8 +306,21 @@ export class HttpListener {
     this.platform.logger.debug(`HttpListener.configure() -- end`)
   }
 
-  /** Handle a POST by reading a size-capped body, then applying a validated value. */
-  private applyBodyCappedPost(req: any, res: any, onValue: (value: any) => void): void {
+  /**
+   * Handle a POST by reading a size-capped body, deserialising it, and only
+   * then applying a VALIDATED value (issue #216). Before this, the parsed
+   * `value` was forwarded verbatim to the Thermostat setters, so any JSON
+   * document (`{"value": null}`, `{"value": "30"}`, `{"value": {"a":1}}`)
+   * could reach the real setpoint/mode — the MQTT path had full validation,
+   * this input path had none. Malformed or rejected input now returns a 400
+   * envelope instead of a 500 that echoed the raw error object.
+   */
+  private applyBodyCappedPost(
+    req: any,
+    res: any,
+    validate: (value: unknown) => { ok: true; value: any } | { ok: false; reason: string },
+    onValue: (value: any) => void
+  ): void {
     void readBodyWithCap(req, MAX_BODY_BYTES).then((body) => {
       if (body === null) {
         // Cap exceeded: reject with 413 and destroy the socket rather than
@@ -316,21 +330,30 @@ export class HttpListener {
         if (req.socket.destroy) req.socket.destroy()
         return
       }
+      let parsed: unknown
       try {
-        const {
-          value
-        } = JSON.parse(body)
-        onValue(value)
-        res.writeHead(200, {
-          'Content-Type': 'application/json'
-        })
-        res.end(JSON.stringify(okResponse))
-      } catch (err) {
-        res.writeHead(500, {
-          'Content-Type': 'application/json'
-        })
-        res.end(JSON.stringify(err))
+        parsed = JSON.parse(body)
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Request body is not valid JSON' }))
+        return
       }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !('value' in parsed)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Request body must be a JSON object with a "value" field' }))
+        return
+      }
+      const checked = validate((parsed as Record<string, unknown>).value)
+      if (checked.ok === false) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: checked.reason }))
+        return
+      }
+      onValue(checked.value)
+      res.writeHead(200, {
+        'Content-Type': 'application/json'
+      })
+      res.end(JSON.stringify(okResponse))
     })
   }
 
